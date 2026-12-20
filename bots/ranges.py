@@ -56,7 +56,12 @@ ORDER = sorted(HANDS, key=lambda h: (-chen(h), len(h) != 2, h.endswith("o"), RAN
 def _expand(token: str) -> list[str]:
     if "-" in token:
         top, bottom = token.split("-")
-        if len(top) == 2:  # 'QQ-88'
+        pairs = len(top) == 2 and top[0] == top[1]
+        same_shape = (top[0], top[2:]) == (bottom[0], bottom[2:]) if not pairs else bottom[0] == bottom[1]
+        column = 0 if pairs else 1  # 'QQ-88'은 페어 랭크, 'A5s-A2s'는 두 번째 카드가 바뀐다
+        if not same_shape or RANKS.index(top[column]) > RANKS.index(bottom[column]):
+            raise ValueError(f"범위는 높은 쪽-낮은 쪽으로 같은 모양끼리 씁니다: {token}")
+        if pairs:
             return [r + r for r in RANKS[RANKS.index(top[0]):RANKS.index(bottom[0]) + 1]]
         high, suffix = top[0], top[2:]
         return [high + r + suffix for r in RANKS[RANKS.index(top[1]):RANKS.index(bottom[1]) + 1]]
@@ -82,7 +87,7 @@ def parse(text: str) -> frozenset[str]:
 
 
 def scale(hands: frozenset[str], factor: float) -> frozenset[str]:
-    """콤보 수가 factor배가 되도록 ORDER 순서로 강한 핸드를 더하거나 약한 핸드를 뺀다."""
+    """콤보 수가 factor배에 가장 가깝도록 ORDER 순서로 강한 핸드를 더하거나 약한 핸드를 뺀다."""
     if factor == 1 or not hands:
         return hands
     target = sum(map(combos, hands)) * factor
@@ -90,16 +95,16 @@ def scale(hands: frozenset[str], factor: float) -> frozenset[str]:
     total = sum(map(combos, result))
     if factor > 1:
         for hand in ORDER:
-            if total >= target:
-                break
             if hand not in result:
+                if total + combos(hand) - target > target - total:  # 더하면 목표에서 더 멀어진다
+                    break
                 result.add(hand)
                 total += combos(hand)
     else:
         for hand in reversed(ORDER):
-            if total <= target:
-                break
             if hand in result:
+                if target - (total - combos(hand)) > total - target:  # 빼면 목표에서 더 멀어진다
+                    break
                 result.remove(hand)
                 total -= combos(hand)
     return frozenset(result)

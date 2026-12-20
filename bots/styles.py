@@ -112,6 +112,7 @@ TILT_LOSS = 0.3  # 한 판에 판 시작 스택의 이만큼을 잃으면 틸트
 TILT_HANDS = 10  # 틸트가 이어지는 판 수
 SCARED_POT = 0.5  # 팟이 남은 스택의 이만큼을 넘으면 겁먹는다
 SCARED_RAISE = 0.15  # 프리플랍 레이즈가 스택의 이만큼을 넘으면 겁먹는다
+CHEAP_CALL = 0.2  # 콜에 필요한 승률이 이 이하면(짧은 올인 등) 콜 기준 이상의 패는 따라간다
 
 
 @dataclass(frozen=True)
@@ -307,12 +308,19 @@ def preflop_ranges(style: Style) -> list[tuple[str, frozenset[str], frozenset[st
 
 
 def preflop_spot(state: State) -> tuple[int, int, int]:
-    """프리플랍에서 지금까지의 (레이즈 수, 레이즈 전 림퍼 수, 마지막 레이즈 뒤 콜러 수)."""
+    """프리플랍에서 지금까지의 (레이즈 수, 레이즈 전 림퍼 수, 마지막 레이즈 뒤 콜러 수).
+
+    직전 레이즈만큼 올리지 못한 짧은 올인은 레이즈로 세지 않는다(액션을 다시 열지 않는다).
+    """
     raises = limpers = callers = 0
+    level = increment = max(state.blinds_or_straddles)
     for operation in state.operations:
         if isinstance(operation, CompletionBettingOrRaisingTo):
-            raises += 1
-            callers = 0
+            if operation.amount - level >= increment:
+                raises += 1
+                callers = 0
+                increment = operation.amount - level
+            level = max(level, operation.amount)
         elif isinstance(operation, CheckingOrCalling):
             if raises:
                 callers += 1
@@ -321,15 +329,15 @@ def preflop_spot(state: State) -> tuple[int, int, int]:
     return raises, limpers, callers
 
 
-def street_bettors(state: State) -> list[int]:
-    """지금 스트리트에서 베팅·레이즈한 플레이어 순서."""
-    bettors = []
+def street_actions(state: State) -> list[tuple[int, bool]]:
+    """지금 스트리트에서 행동한 (플레이어, 베팅·레이즈였는지) 순서. 폴드는 뺀다."""
+    actions = []
     for operation in state.operations:
         if isinstance(operation, BoardDealing):
-            bettors = []
-        elif isinstance(operation, CompletionBettingOrRaisingTo):
-            bettors.append(operation.player_index)
-    return bettors
+            actions = []
+        elif isinstance(operation, (CompletionBettingOrRaisingTo, CheckingOrCalling)):
+            actions.append((operation.player_index, isinstance(operation, CompletionBettingOrRaisingTo)))
+    return actions
 
 
 class StyleBot:
@@ -467,7 +475,8 @@ class StyleBot:
             strength = 2
         outs = draw_outs(state, player)
         raiser = preflop_raiser(state)
-        bettors = street_bettors(state)
+        actions = street_actions(state)
+        bettors = [p for p, bet in actions if bet]
         bluff, call_down, semi_bluff = s.bluff, s.call_down, s.semi_bluff
         if street == 1 and raiser == player and s.cbet is not None:
             bluff = s.cbet  # C벳
@@ -504,7 +513,11 @@ class StyleBot:
         all_in = to_call >= state.stacks[player]
         equity = outs * (4 if street == 1 and all_in else 2) / 100
         draw_ok = equity >= pot_odds or (s.chase and outs > 0)
-        check_raising = self._check_raise == (id(state), street) and strength >= 1
+        # 체크레이즈는 한 번만 한다. 그 뒤 다시 레이즈를 받으면 아래 '내 베팅이 레이즈를 받았다'를 따른다.
+        check_raising = self._check_raise == (id(state), street) and strength >= 1 and player not in bettors
+        cheap = strength >= s.call_strength and pot_odds <= CHEAP_CALL
+        # 동크 베팅: 프리플랍 레이저인 내가 이번 스트리트에서 행동하기 전에 나온 첫 베팅(뒤에 레이즈가 없을 때)
+        donked = raiser == player and len(bettors) == 1 and all(p != player for p, _ in actions)
         if trapping:
             state.check_or_call()
         elif check_raising:
@@ -514,11 +527,11 @@ class StyleBot:
             need = s.vs_raise if s.vs_raise is not None else s.call_strength + 1
             if strength > need:
                 self._raise_to(state, max(state.bets) * 3)
-            elif strength >= need or draw_ok:
+            elif strength >= need or draw_ok or cheap:
                 state.check_or_call()
             else:
                 state.fold()
-        elif raiser == player and bettors and bettors[0] != player and strength >= 1 and self._chance(s.raise_donk):
+        elif donked and strength >= 1 and self._chance(s.raise_donk):
             self._raise_to(state, max(state.bets) * 3)  # 프리플랍 레이저로 동크 베팅을 받았다
         elif strength > s.bet_strength:
             self._raise_to(state, max(state.bets) * 3)

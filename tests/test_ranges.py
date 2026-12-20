@@ -29,8 +29,9 @@ class NotationTest(unittest.TestCase):
             self.assertEqual(len(parse(text)), count, text)
         self.assertEqual(parse("KTo+"), {"KTo", "KJo", "KQo"})
         self.assertEqual(parse("A5s-A3s"), {"A5s", "A4s", "A3s"})
-        with self.assertRaises(ValueError):
-            parse("AKx")
+        for bad in ("AKx", "A2s-A5s", "88-QQ", "A5s-K2s", "A5s-A2o"):
+            with self.assertRaises(ValueError, msg=bad):
+                parse(bad)
 
     def test_hand_class(self):
         self.assertEqual(hand_class(Card.parse("AhKh")), "AKs")
@@ -47,8 +48,10 @@ class NotationTest(unittest.TestCase):
         base = parse("TT+, AQs+, AKo")  # 30 + 8 + 12 = 50콤보
         wide, narrow = scale(base, 2), scale(base, 0.5)
         self.assertTrue(base < wide and narrow < base)
-        self.assertGreaterEqual(sum(map(combos, wide)), 100)
-        self.assertLessEqual(sum(map(combos, narrow)), 25)
+        # 목표 콤보 수에 가장 가깝게 멈춘다(핸드 하나는 최대 12콤보).
+        self.assertLessEqual(abs(sum(map(combos, wide)) - 100), 6)
+        self.assertLessEqual(abs(sum(map(combos, narrow)) - 25), 6)
+        self.assertEqual(scale(parse("AA, KK"), 0.4), {"AA"})  # 작은 레인지가 통째로 사라지지 않는다
         self.assertIn("AA", narrow)  # 약한 핸드부터 뺀다
         self.assertEqual(percent(scale(base, 100)), 100)
 
@@ -139,6 +142,13 @@ class PreflopSpotTest(unittest.TestCase):
         hole = JUNK[:2] + ["Th8h"] + JUNK[2:]  # UTG T8s
         self.assertEqual(self.act(FISH, hole)[0], CALL)
         self.assertEqual(self.act(TAG, hole)[0], FOLD)
+
+    def test_short_all_in_is_not_a_three_bet(self):
+        # 버튼 TAG가 600으로 오픈하고 BB가 700으로 짧게 올인했다. 3벳이 아니라 오픈 대응으로 보고 AJo를 콜한다.
+        state = preflop(["8c3h", "QsQd", "AhJd"], ["r 600", "f", "r 700"], stacks=[20000, 700, 20000])
+        self.assertEqual(preflop_spot(state), (1, 0, 0))
+        StyleBot(TAG, random.Random(0)).act(state)
+        self.assertEqual(last_action(state), CALL)
 
     def test_short_stack_pushes(self):
         action, state = self.act(TAG, JUNK + ["Ad7c"], ["f"] * 6, stacks=[20000] * 8 + [2000])

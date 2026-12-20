@@ -24,13 +24,13 @@ FIT_OR_FOLD = combine(TAG, styles.FIT_OR_FOLD)
 warnings.filterwarnings("ignore", "A card being dealt")
 
 
-def flop_state(holes, board):
+def flop_state(holes, board, stacks=None):
     """각자 20,000으로 시작해 프리플랍 첫 행동자가 600으로 레이즈하고 모두 콜한 뒤 board가 깔린 상태.
 
     헤즈업이면 0번이 BB이고 플랍에서 먼저 행동한다. 3인이면 2번(버튼)이 레이저, 0번(SB)이 플랍 첫 행동자다.
     """
     game = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)
-    state = game([20000] * len(holes), len(holes))
+    state = game(stacks or [20000] * len(holes), len(holes))
     for hole in holes:
         state.deal_hole(hole)
     state.complete_bet_or_raise_to(600)
@@ -211,6 +211,41 @@ class PostflopResponseTest(unittest.TestCase):
         lag = self.decisions(LAG, ["7h2c", "AsKd"], ["b 400"])
         self.assertGreater(lag.get("CompletionBettingOrRaisingTo", 0), 60)
         self.assertEqual(self.decisions(STATION, ["7h2c", "AsKd"], ["b 400"]), {"CheckingOrCalling": 200})
+
+
+class ReviewRegressionTest(unittest.TestCase):
+    def test_calls_short_all_in_raise_with_top_pair(self):
+        # TAG(레이즈를 받으면 투 페어 이상만 따라감)가 탑 페어로 200을 베팅했는데 상대가 250으로 짧게 올인했다.
+        # 팟 1,650에 50만 더 내면 되므로 따라간다.
+        state = flop_state(["7h2c", "AsKd"], "Ks9c4d", stacks=[850, 20000])
+        state.check_or_call()
+        state.complete_bet_or_raise_to(200)
+        state.complete_bet_or_raise_to(250)
+        StyleBot(TAG, random.Random(0)).act(state)
+        self.assertTrue(state.statuses[1])
+
+    def test_check_raise_only_once(self):
+        # 체크레이즈한 뒤 다시 레이즈를 받으면 원페어로는 리레이즈하지 않는다(팟 오즈도 나빠 접는다).
+        state = flop_state(["AsKd", "7h2c"], "Ks9c4d")
+        bot = StyleBot(CHECK_RAISER, random.Random(0))
+        bot._check_raise = (id(state), 1)
+        state.check_or_call()
+        state.complete_bet_or_raise_to(600)
+        state.complete_bet_or_raise_to(1800)  # 0번 체크레이즈
+        state.complete_bet_or_raise_to(5400)
+        ops = len(state.operations)
+        bot.act(state)
+        self.assertEqual(type(state.operations[ops]).__name__, "Folding")
+
+    def test_raise_after_donk_is_not_a_donk(self):
+        # 0번이 동크 베팅하고 1번이 레이즈했다. 레이저(2번) LAG는 탑 페어로 다시 레이즈하지 않는다.
+        for seed in range(100):
+            state = flop_state(["7h2c", "8h8c", "AsKd"], "Ks9c4d")
+            state.complete_bet_or_raise_to(400)
+            state.complete_bet_or_raise_to(1200)
+            ops = len(state.operations)
+            StyleBot(LAG, random.Random(seed)).act(state)
+            self.assertEqual(type(state.operations[ops]).__name__, "CheckingOrCalling", seed)
 
 
 def _quiet_state():
