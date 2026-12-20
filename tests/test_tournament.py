@@ -1,0 +1,153 @@
+import random
+import unittest
+from collections import Counter
+from pathlib import Path
+
+from bots.styles import STYLES, chen_score
+from pokerkit import Card
+from simulations.cash import run_cash
+from simulations.hand import CHIP_UNIT
+from simulations.tournament import Table, balance, level_at, load_structure, make_bots, run_tournament
+
+STRUCTURES = Path("simulations/structures")
+
+
+class ChenScoreTest(unittest.TestCase):
+    def test_known_hands(self):
+        cases = {"AsAh": 20, "KsKh": 16, "AsKs": 12, "2s2h": 5, "7s2h": -1, "JsTs": 9}
+        for cards, score in cases.items():
+            self.assertEqual(chen_score(Card.parse(cards)), score, cards)
+
+
+class LoadStructureTest(unittest.TestCase):
+    def test_rejects_amounts_off_chip_unit(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".toml") as fp:
+            fp.write('name = "x"\nformat = "tournament"\nseats = 9\nstart_chips = 20000\nlevel_minutes = 10\nlevels = [[50, 100, 0]]\n')
+            fp.flush()
+            with self.assertRaises(ValueError):
+                load_structure(fp.name)
+
+
+class MakeBotsTest(unittest.TestCase):
+    def test_names_hide_styles(self):
+        bots = make_bots(35, random.Random(0))  # 4테이블(36명)에서 나를 뺀 수
+        self.assertEqual(len(set(bots)), 35)
+        words = [w for s in STYLES for w in (s.name, s.label)]
+        self.assertFalse(any(w in name for name in bots for w in words))
+
+    def test_styles_follow_field_weights(self):
+        counts = Counter(bot.style.name for seed in range(400) for bot in make_bots(9, random.Random(seed)).values())
+        total = sum(counts.values())
+        weights = {s.name: s.weight / sum(x.weight for x in STYLES) for s in STYLES}
+        for name, weight in weights.items():
+            self.assertAlmostEqual(counts[name] / total, weight, delta=0.02, msg=name)
+
+
+class LevelTest(unittest.TestCase):
+    def test_levels_follow_structure_then_double(self):
+        s = {"level_minutes": 10, "levels": [[100, 200, 0], [200, 400, 50]]}
+        self.assertEqual(level_at(s, 0), (1, 100, 200, 0))
+        self.assertEqual(level_at(s, 5), (2, 200, 400, 50))
+        self.assertEqual(level_at(s, 10), (3, 400, 800, 100))
+
+
+class BalanceTest(unittest.TestCase):
+    def test_merges_and_evens_tables(self):
+        tables = [Table(1, list("abcdefghi"), 9), Table(2, list("jk"), 9), Table(3, list("lmn"), 9)]
+        balance(tables, 9)
+        self.assertEqual(sorted(len(t.players) for t in tables), [7, 7])
+        self.assertEqual(sorted(sum((t.players for t in tables), [])), list("abcdefghijklmn"))
+
+
+class DeadButtonTest(unittest.TestCase):
+    """TDA 데드 버튼: BB는 매 판 한 칸씩 앞으로 가고, SB·버튼은 직전 BB·SB 자리를 따른다."""
+
+    def test_normal_rotation(self):
+        table = Table(1, list("ABCDE"), 9)
+        self.assertEqual(table.next_hand(), (list("ABCDE"), False))  # SB A, BB B, 버튼 E
+        self.assertEqual(table.next_hand(), (list("BCDEA"), False))
+
+    def test_big_blind_busts_gives_dead_small_blind(self):
+        table = Table(1, list("ABCDE"), 9)
+        table.next_hand()  # SB A, BB B
+        table.remove("B")
+        # B 자리(다음 판 SB)가 비어 SB가 없다. UTG였던 C가 혼자 BB, 버튼은 A.
+        self.assertEqual(table.next_hand(), (list("CDEA"), True))
+        self.assertEqual(table.next_hand(), (list("CDEA"), False))  # 다음 판은 SB C, BB D
+
+    def test_small_blind_busts_gives_dead_button(self):
+        table = Table(1, list("ABCDE"), 9)
+        table.next_hand()  # SB A, BB B, 버튼 E
+        table.remove("A")
+        # 버튼은 A의 빈자리(데드 버튼)라 E가 마지막에 행동한다. SB B, BB C.
+        self.assertEqual(table.next_hand(), (list("BCDE"), False))
+
+    def test_heads_up_alternates_big_blind(self):
+        table = Table(1, list("ABC"), 9)
+        table.next_hand()  # SB A, BB B, 버튼 C
+        table.remove("C")
+        self.assertEqual(table.next_hand(), (list("AB"), False))  # BB A(B 다음 사람), 버튼·SB B
+        self.assertEqual(table.next_hand(), (list("BA"), False))
+
+    def test_moved_player_avoids_button_and_small_blind(self):
+        table = Table(1, list("ABCDE"), 9)
+        table.next_hand()  # SB A, BB B. 다음 판 버튼 A, SB B
+        table.remove("A")
+        table.remove("B")
+        table.seat("Z")
+        self.assertNotIn(table.seats.index("Z"), (0, 1))
+        self.assertEqual(table.seats.index("Z"), 5)  # BB B 다음 빈자리 중 첫 자리
+        self.assertEqual(table.next_hand(), (list("CDEZ"), True))
+
+    def test_moved_player_between_button_and_small_blind_waits(self):
+        table = Table(1, list("ABCDEF"), 9)
+        for _ in range(6):
+            table.next_hand()  # 마지막 판: SB F(5번), BB A(0번), 버튼 E
+        table.seat("N")  # 빈자리 6~8번이 모두 다음 판 버튼 F와 SB A 사이다
+        self.assertEqual(table.seats.index("N"), 6)
+        self.assertEqual(table.next_hand(), (list("ABCDEF"), False))  # N은 쉬고 버튼은 F
+        self.assertEqual(table.next_hand(), (list("BCDEFNA"), False))  # 버튼이 지나가면 N도 받는다
+
+
+class TournamentTest(unittest.TestCase):
+    def check(self, name, players, seed):
+        structure = load_structure(STRUCTURES / f"{name}.toml")
+        rng = random.Random(seed)
+        record = []
+        result = run_tournament(structure, make_bots(players, rng), rng, record=record)
+        self.assertEqual(sorted(result.places.values()), list(range(1, players + 1)))
+        for hh in record:
+            amounts = [int(a.split()[-1]) for a in hh.actions if " cbr " in a] + hh.starting_stacks
+            self.assertTrue(all(n % CHIP_UNIT == 0 for n in amounts), hh.actions)
+        return result
+
+    def test_every_tournament_preset(self):
+        for path in sorted(STRUCTURES.glob("*.toml")):
+            structure = load_structure(path)
+            if structure["format"] != "tournament":
+                continue
+            for players in {structure["seats"], 3 * structure["seats"]}:
+                with self.subTest(path.stem, players=players):
+                    self.check(path.stem, players, seed=players)
+
+    def test_reentry_and_addon_are_used(self):
+        result = self.check("free-daily-rebuy-addon", 18, seed=1)
+        self.assertTrue(any(n > 1 for n in result.entries.values()))
+        self.assertTrue(all(n <= 3 for n in result.entries.values()))
+        self.assertTrue(any(result.addons.values()))
+
+    def test_same_seed_same_result(self):
+        self.assertEqual(self.check("turbo", 9, seed=5).places, self.check("turbo", 9, seed=5).places)
+
+
+class CashTest(unittest.TestCase):
+    def test_chips_are_conserved(self):
+        structure = load_structure(STRUCTURES / "cash-6max.toml")
+        rng = random.Random(0)
+        net = run_cash(structure, make_bots(6, rng), 300, rng)
+        self.assertEqual(sum(net.values()), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
