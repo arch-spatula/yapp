@@ -1,0 +1,150 @@
+import random
+import unittest
+import warnings
+
+from pokerkit import Card, NoLimitTexasHoldem
+
+from bots.ranges import GRID, HANDS, RANGES, combos, hand_class, parse, percent, scale, table
+from bots.styles import (BASE_STYLES, FISH, GLASS_CANNON, STATION, TAG, TRAITS, RANGE_SCALES, StyleBot, combine,
+                         preflop_spot, style_range)
+from simulations.hand import AUTOMATIONS, chip_divmod
+
+warnings.filterwarnings("ignore", "A card being dealt")
+
+
+class NotationTest(unittest.TestCase):
+    def test_grid(self):
+        self.assertEqual(len(HANDS), 169)
+        self.assertEqual(GRID[0][:3], ["AA", "AKs", "AQs"])  # 오른쪽 위가 수딧
+        self.assertEqual([row[0] for row in GRID[:3]], ["AA", "AKo", "AQo"])  # 왼쪽 아래가 오프수딧
+        self.assertEqual(GRID[12][12], "22")
+        self.assertEqual(sum(map(combos, HANDS)), 1326)
+
+    def test_parse(self):
+        cases = {
+            "22+": 13, "TT+": 5, "A2s+": 12, "KTo+": 3, "A5s-A2s": 4, "QQ-88": 5, "AK": 2, "AKs, AKo, AK": 2,
+            "T9s": 1, "": 0,
+        }
+        for text, count in cases.items():
+            self.assertEqual(len(parse(text)), count, text)
+        self.assertEqual(parse("KTo+"), {"KTo", "KJo", "KQo"})
+        self.assertEqual(parse("A5s-A3s"), {"A5s", "A4s", "A3s"})
+        with self.assertRaises(ValueError):
+            parse("AKx")
+
+    def test_hand_class(self):
+        self.assertEqual(hand_class(Card.parse("AhKh")), "AKs")
+        self.assertEqual(hand_class(Card.parse("KdAh")), "AKo")
+        self.assertEqual(hand_class(Card.parse("7c7d")), "77")
+
+    def test_table(self):
+        text = table(parse("AA, AKs"), parse("AKo"), color=False).splitlines()
+        self.assertEqual(len(text), 13)
+        self.assertEqual(text[0].split()[:3], ["AAR", "AKsR", "AQs."])
+        self.assertEqual(text[1].split()[0], "AKoC")
+
+    def test_scale(self):
+        base = parse("TT+, AQs+, AKo")  # 30 + 8 + 12 = 50콤보
+        wide, narrow = scale(base, 2), scale(base, 0.5)
+        self.assertTrue(base < wide and narrow < base)
+        self.assertGreaterEqual(sum(map(combos, wide)), 100)
+        self.assertLessEqual(sum(map(combos, narrow)), 25)
+        self.assertIn("AA", narrow)  # 약한 핸드부터 뺀다
+        self.assertEqual(percent(scale(base, 100)), 100)
+
+
+class RangeDataTest(unittest.TestCase):
+    def test_every_range_parses_for_every_style(self):
+        every = list(BASE_STYLES) + [combine(base, t) for t in TRAITS for base in t.fits]
+        for style in every:
+            for key in RANGE_SCALES:
+                table_name = key.split(".")[0]
+                subs = list(RANGES[table_name]) if table_name in ("open", "vs_open") else [""]
+                for sub in subs:
+                    style_range(style, key, sub)
+
+    def test_open_ranges_widen_toward_button(self):
+        order = ["UTG", "UTG+1", "UTG+2", "LJ", "HJ", "CO", "BTN"]
+        for tight, loose in zip(order, order[1:]):
+            self.assertLessEqual(parse(RANGES["open"][tight]), parse(RANGES["open"][loose]), (tight, loose))
+
+    def test_four_bet_is_inside_three_bet_response(self):
+        self.assertLessEqual(parse(RANGES["vs_4bet"]["raise"]), parse(RANGES["vs_3bet"]["raise"]))
+
+    def test_styles_scale_ranges(self):
+        self.assertGreater(percent(style_range(STATION, "vs_open.call", "BB")),
+                           percent(style_range(TAG, "vs_open.call", "BB")))
+        self.assertEqual(style_range(TAG, "limp.call"), frozenset())  # TAG는 림프하지 않는다
+        self.assertTrue(style_range(FISH, "limp.call"))
+
+
+def preflop(holes, actions=(), stacks=None):
+    """holes 순서대로 카드를 돌리고 actions('r 600', 'c', 'f')를 진행한 상태."""
+    game = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)
+    state = game(stacks or [20000] * len(holes), len(holes))
+    for hole in holes:
+        state.deal_hole(hole)
+    for action in actions:
+        if action == "f":
+            state.fold()
+        elif action == "c":
+            state.check_or_call()
+        else:
+            state.complete_bet_or_raise_to(int(action.split()[1]))
+    return state
+
+
+FOLD, CALL, RAISE = "Folding", "CheckingOrCalling", "CompletionBettingOrRaisingTo"
+
+
+def last_action(state):
+    """마지막 플레이어 행동. 콜로 스트리트가 끝나면 뒤에 카드 태우기 같은 자동 동작이 붙는다."""
+    return next(type(op).__name__ for op in reversed(state.operations) if type(op).__name__ in (FOLD, CALL, RAISE))
+JUNK = ["2c3d", "4h7s", "2h8d", "3s9c", "4c8h", "2s7d", "3h8c", "4d9s"]  # 9인 테이블을 채우는 약한 패
+
+
+class PreflopSpotTest(unittest.TestCase):
+    def test_spot(self):
+        # 9인: 0=SB, 1=BB, 2=UTG ... 8=BTN
+        state = preflop(JUNK + ["5c6c"], ["c", "c", "r 600", "c"])  # UTG·UTG+1 림프, UTG+2 레이즈, LJ 콜
+        self.assertEqual(preflop_spot(state), (1, 2, 1))
+
+    def act(self, style, holes, actions=(), stacks=None):
+        state = preflop(holes, actions, stacks)
+        StyleBot(style, random.Random(0)).act(state)
+        return last_action(state), state
+
+    def test_tag_open_by_position(self):
+        # UTG(2번)는 66은 열고 55는 접는다. 버튼(8번)은 55를 연다.
+        self.assertEqual(self.act(TAG, JUNK[:2] + ["6s6d"] + JUNK[2:])[0], RAISE)
+        self.assertEqual(self.act(TAG, JUNK[:2] + ["5s5d"] + JUNK[2:])[0], FOLD)
+        self.assertEqual(self.act(TAG, JUNK + ["5s5d"], ["f"] * 6)[0], RAISE)
+
+    def test_tag_versus_open(self):
+        # UTG 오픈 600을 받은 BB(1번, 마지막): QQ는 3벳, 76s는 콜, 72o는 폴드
+        for hole, expected in (("QsQd", RAISE), ("7h6h", CALL), ("7d2s", FOLD)):
+            state = preflop(["8c3h", hole, "5c5d", "Ks4c", "Qh3s", "Jd2c", "Tc4d", "9h2d", "8s4h"],
+                            ["r 600"] + ["f"] * 7)
+            StyleBot(TAG, random.Random(0)).act(state)
+            self.assertEqual(last_action(state), expected, hole)
+
+    def test_glass_cannon_folds_to_three_bet(self):
+        # 버튼(2번)이 오픈한 뒤 3벳을 받으면 TAG는 AJs를 콜하고 유리대포는 접는다.
+        for style, expected in ((TAG, CALL), (GLASS_CANNON, FOLD)):
+            state = preflop(["8c3h", "QsQd", "AhJh"], ["r 600", "f", "r 1800"])
+            StyleBot(style, random.Random(0)).act(state)
+            self.assertEqual(last_action(state), expected, style.name)
+
+    def test_fish_limps_tag_folds(self):
+        hole = JUNK[:2] + ["Th8h"] + JUNK[2:]  # UTG T8s
+        self.assertEqual(self.act(FISH, hole)[0], CALL)
+        self.assertEqual(self.act(TAG, hole)[0], FOLD)
+
+    def test_short_stack_pushes(self):
+        action, state = self.act(TAG, JUNK + ["Ad7c"], ["f"] * 6, stacks=[20000] * 8 + [2000])
+        self.assertEqual(action, RAISE)
+        self.assertEqual(state.stacks[8], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

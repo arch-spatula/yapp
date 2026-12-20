@@ -1,39 +1,33 @@
-"""성향별 규칙 기반 봇. 성향 목록은 STYLES에 있다.
+"""성향별 규칙 기반 봇. 기본 성향은 BASE_STYLES, 덧붙는 습관은 TRAITS에 있다.
 
-프리플랍은 Chen 공식 점수로, 포스트플랍은 완성된 족보 등급과 드로우 아웃 수로 판단한다.
+프리플랍은 상황(오픈, 림퍼, 오픈·3벳·4벳 대응, 스퀴즈, 숏스택)별 핸드 레인지로 판단한다.
+레인지는 bots/ranges.toml의 기준 레인지를 성향 배율로 넓히거나 좁힌 것이다.
+포스트플랍은 완성된 족보 등급과 드로우 아웃 수에, 받은 액션(C벳, 동크, 레이즈)별 대응을 더해 판단한다.
 """
 
-import math
 import random
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import cache
 
-from pokerkit import BoardDealing, CompletionBettingOrRaisingTo, Label, StandardHighHand, State
+from pokerkit import (BoardDealing, CheckingOrCalling, CompletionBettingOrRaisingTo, Label, StandardHighHand,
+                      State)
 
+from bots.ranges import RANGES, chen, hand_class, parse, scale
 from simulations.hand import CHIP_UNIT
+from simulations.human import dead_small_blind
 
-RANK_ORDER = "23456789TJQKA"
-CHEN_HIGH = {"A": 10, "K": 8, "Q": 7, "J": 6, "T": 5}
 LABEL_ORDER = list(Label)  # HIGH_CARD(0) ... STRAIGHT_FLUSH(8)
+RANK_ORDER = "23456789TJQKA"
+# 오픈 레인지 키. 버튼까지 남은 거리로 고른다(0=버튼). 6인 UTG는 9인 LJ와 같다.
+SEATS_FROM_BUTTON = ["BTN", "CO", "HJ", "LJ", "UTG+2", "UTG+1", "UTG"]
+VS_OPEN_GROUP = {"BTN": "BTN", "CO": "middle", "HJ": "middle", "LJ": "early", "UTG+2": "early",
+                 "UTG+1": "early", "UTG": "early", "SB": "SB", "BB": "BB"}
 
 
-def chen_score(cards) -> float:
+def chen_score(cards) -> int:
     """Bill Chen의 프리플랍 핸드 점수(대략 -1 ~ 20, 0.5는 올림)."""
-    (r1, s1), (r2, s2) = sorted(
-        ((repr(c)[0], repr(c)[1]) for c in cards),
-        key=lambda rs: RANK_ORDER.index(rs[0]),
-        reverse=True,
-    )
-    high = CHEN_HIGH.get(r1, RANK_ORDER.index(r1) / 2 + 1)
-    if r1 == r2:
-        return max(high * 2, 5)
-
-    score = high + (2 if s1 == s2 else 0)
-    gap = RANK_ORDER.index(r1) - RANK_ORDER.index(r2) - 1
-    score -= {0: 0, 1: 1, 2: 2, 3: 4}.get(gap, 5)
-    if gap <= 1 and RANK_ORDER.index(r1) < RANK_ORDER.index("Q"):
-        score += 1
-    return math.ceil(score)
+    return chen(hand_class(cards))
 
 
 def board_strength(board: list[str]) -> int:
@@ -125,18 +119,26 @@ class Style:
     name: str
     label: str  # 화면과 라벨 비교에 쓰는 한국어 이름
     weight: int  # 필드에서 만날 빈도(상대 비율). 조사된 자료가 없어 가정한 값이다.
-    open_score: float  # 아무도 레이즈하지 않았을 때 레이즈할 최소 점수
-    call_score: float  # 콜(림프 포함)할 최소 점수
-    reraise_score: float  # 레이즈에 다시 레이즈할 최소 점수
-    push_score: float  # 숏스택일 때 올인할 최소 점수
     bet_strength: int  # 포스트플랍 밸류 베팅 최소 족보 등급
     call_strength: int  # 포스트플랍 콜 최소 족보 등급
     bluff: float  # 체크로 넘어왔을 때 블러프 베팅 확률
     call_down: float  # 약한 패로도 콜할 확률
+    # 프리플랍 레인지 배율(콤보 수 기준, 1 = 기준 레인지)
+    open_scale: float = 1.0  # 오픈·아이솔레이션
+    call_scale: float = 1.0  # 오픈·3벳·4벳에 콜
+    raise_scale: float = 1.0  # 3벳·4벳·스퀴즈
+    limp_scale: float = 0.0  # 림프(0이면 림프하지 않는다)
+    push_scale: float = 1.0  # 숏스택 올인
+    extra_range: str = ""  # 오픈·콜·림프 레인지에 늘 더하는 핸드(레인지 표기)
+    # 포스트플랍 액션별 대응
+    cbet: float | None = None  # 프리플랍 레이저로 플랍에서 체크를 받았을 때 블러프 C벳 확률(None이면 bluff)
+    vs_cbet: float | None = None  # C벳을 받았을 때 약한 패로 따라갈 확률(None이면 call_down)
+    vs_raise: int | None = None  # 내 베팅이 레이즈를 받았을 때 따라갈 최소 족보 등급(None이면 call_strength + 1)
+    raise_donk: float = 0  # 프리플랍 레이저로 동크 베팅을 받았을 때 페어 이상이면 레이즈할 확률
     bet_size: float = 2 / 3  # 포스트플랍 베팅 크기(팟 대비)
     semi_bluff: float = 0.3  # 체크로 넘어왔을 때 드로우(아웃 8개 이상)로 베팅할 확률
     chase: bool = False  # 팟 오즈와 상관없이 드로우를 따라간다
-    ace_bonus: float = 0  # A가 있으면 프리플랍 점수에 더하고, A 원페어를 투 페어처럼 친다
+    ace_magnet: bool = False  # A 원페어를 투 페어처럼 친다
     donk: float = 0  # 프리플랍 레이저보다 먼저 행동할 때 먼저 베팅할 확률
     tilt: bool = False  # 큰 팟을 잃으면 TILT_HANDS판 동안 매니악처럼 친다
     bluff_streets: int = 3  # 블러프하는 마지막 스트리트(1=플랍)
@@ -147,79 +149,187 @@ class Style:
     check_raise: float = 0  # 페어 이상일 때 체크레이즈를 노리고 체크할 확률
     min_raise: bool = False  # 레이즈와 베팅을 최소 금액으로 한다
     scared: bool = False  # 판이 스택에 비해 커지면 몸을 사린다
-    bubble_tighten: float = 0  # 토너먼트 버블 근처에서 프리플랍 점수에서 뺀다
+    bubble_scale: float = 1.0  # 토너먼트 버블 근처에서 모든 프리플랍 레인지에 곱하는 배율
 
 
 # 빈도(weight)는 레크리에이션 위주인 국내 펍 필드를 가정한 상대 비율이다.
-TAG = Style("TAG", "TAG", 14, open_score=8, call_score=9, reraise_score=11, push_score=7,
-            bet_strength=1, call_strength=1, bluff=0.15, call_down=0.0, semi_bluff=0.5)
-LAG = Style("LAG", "LAG", 8, open_score=5, call_score=6, reraise_score=9, push_score=5,
-            bet_strength=1, call_strength=1, bluff=0.35, call_down=0.1, semi_bluff=0.7)
-STATION = Style("STATION", "콜링 스테이션", 14, open_score=12, call_score=2, reraise_score=15, push_score=6,
-                bet_strength=2, call_strength=1, bluff=0.02, call_down=0.6, semi_bluff=0.1)
-NIT = Style("NIT", "닛", 10, open_score=10, call_score=12, reraise_score=14, push_score=10,
-            bet_strength=2, call_strength=2, bluff=0.03, call_down=0.0, semi_bluff=0.1)
+TAG = Style("TAG", "TAG", 14, bet_strength=1, call_strength=1, bluff=0.15, call_down=0.0, semi_bluff=0.5,
+            cbet=0.6, raise_donk=0.3)
+LAG = Style("LAG", "LAG", 8, bet_strength=1, call_strength=1, bluff=0.35, call_down=0.1, semi_bluff=0.7,
+            open_scale=1.6, call_scale=1.3, raise_scale=1.8, push_scale=1.3, cbet=0.75, raise_donk=0.5)
+STATION = Style("STATION", "콜링 스테이션", 14, bet_strength=2, call_strength=1, bluff=0.02, call_down=0.6,
+                semi_bluff=0.1, open_scale=0.2, call_scale=3.0, raise_scale=0.3, limp_scale=2.5,
+                cbet=0.1, vs_cbet=0.7, vs_raise=1)
+NIT = Style("NIT", "닛", 10, bet_strength=2, call_strength=2, bluff=0.03, call_down=0.0, semi_bluff=0.1,
+            open_scale=0.45, call_scale=0.4, raise_scale=0.5, push_scale=0.6, cbet=0.3, vs_raise=3)
 # 아무 패로나 레이즈하고 끝없이 몰아붙인다 (VPIP 40%+, PFR 30%+, 3벳 12%+ 수준).
-MANIAC = Style("MANIAC", "매니악", 5, open_score=2, call_score=3, reraise_score=6, push_score=3,
-               bet_strength=0, call_strength=1, bluff=0.7, call_down=0.3, bet_size=1.0, semi_bluff=0.9)
+MANIAC = Style("MANIAC", "매니악", 5, bet_strength=0, call_strength=1, bluff=0.7, call_down=0.3, bet_size=1.0,
+               semi_bluff=0.9, open_scale=3.0, call_scale=2.5, raise_scale=4.0, push_scale=2.0,
+               cbet=1.0, vs_raise=1, raise_donk=0.7)
 # 좋은 패만 하지만 레이즈보다 콜로 따라가고, 강한 패가 아니면 베팅하지 않는다.
-TIGHT_PASSIVE = Style("TIGHT_PASSIVE", "타이트 패시브", 14, open_score=14, call_score=8, reraise_score=16,
-                      push_score=9, bet_strength=2, call_strength=1, bluff=0.02, call_down=0.0, bet_size=0.5,
-                      semi_bluff=0.05)
+TIGHT_PASSIVE = Style("TIGHT_PASSIVE", "타이트 패시브", 14, bet_strength=2, call_strength=1, bluff=0.02,
+                      call_down=0.0, bet_size=0.5, semi_bluff=0.05, open_scale=0.3, call_scale=0.9,
+                      raise_scale=0.3, limp_scale=0.5, push_scale=0.7, cbet=0.2, vs_raise=3)
 # 오픈과 C벳은 공격적이지만 반격(3벳, 레이즈)을 받으면 강한 패가 아니면 접는다.
-GLASS_CANNON = Style("GLASS_CANNON", "유리대포", 8, open_score=5, call_score=11, reraise_score=13, push_score=8,
-                     bet_strength=1, call_strength=2, bluff=0.5, call_down=0.0, semi_bluff=0.6)
+GLASS_CANNON = Style("GLASS_CANNON", "유리대포", 8, bet_strength=1, call_strength=2, bluff=0.5, call_down=0.0,
+                     semi_bluff=0.6, open_scale=1.6, call_scale=0.2, raise_scale=0.5, push_scale=0.8,
+                     cbet=0.85, vs_raise=4)
 # 림프와 콜이 많고 약한 패로도 따라가지만 끝까지 가지는 않는 약한 레크리에이션 플레이어.
-FISH = Style("FISH", "피쉬", 22, open_score=11, call_score=4, reraise_score=14, push_score=6,
-             bet_strength=1, call_strength=1, bluff=0.1, call_down=0.3, bet_size=0.5, semi_bluff=0.2)
+FISH = Style("FISH", "피쉬", 22, bet_strength=1, call_strength=1, bluff=0.1, call_down=0.3, bet_size=0.5,
+             semi_bluff=0.2, open_scale=0.4, call_scale=2.0, raise_scale=0.4, limp_scale=1.8,
+             cbet=0.3, vs_cbet=0.4, vs_raise=1)
 # 아주 느슨하게 큰 판을 벌인다. 거의 모든 패로 들어가고 크게 베팅하며 큰 베팅에도 콜한다 (VPIP 50%+).
-WHALE = Style("WHALE", "고래", 5, open_score=7, call_score=0, reraise_score=10, push_score=4,
-              bet_strength=1, call_strength=0, bluff=0.3, call_down=0.5, bet_size=1.2, semi_bluff=0.4)
-# 드로우라면 팟 오즈와 상관없이 끝까지 따라간다.
-DRAW_CHASER = Style("DRAW_CHASER", "드로우 체이서", 6, open_score=11, call_score=4, reraise_score=14, push_score=6,
-                    bet_strength=1, call_strength=1, bluff=0.05, call_down=0.1, bet_size=0.5, chase=True)
-# A가 들어 있으면 아무 패나 들어가고, A 원페어에 집착한다.
-ACE_MAGNET = Style("ACE_MAGNET", "에이스 매그넷", 6, open_score=9, call_score=6, reraise_score=13, push_score=6,
-                   bet_strength=1, call_strength=1, bluff=0.1, call_down=0.2, ace_bonus=6)
-# 프리플랍 레이저 앞에서 먼저 베팅(동크 베팅)으로 나간다.
-DONK_BETTOR = Style("DONK_BETTOR", "동크 베터", 5, open_score=11, call_score=5, reraise_score=14, push_score=6,
-                    bet_strength=1, call_strength=1, bluff=0.1, call_down=0.3, bet_size=0.5, donk=0.6)
-# 평소에는 TAG처럼 치다가 큰 팟을 잃으면 한동안 매니악처럼 친다.
-TILTER = Style("TILTER", "틸터", 5, open_score=8, call_score=9, reraise_score=11, push_score=7,
-               bet_strength=1, call_strength=1, bluff=0.15, call_down=0.0, semi_bluff=0.5, tilt=True)
-# 아래는 드물게 만나는 유형이다.
-# C벳까지는 하지만 플랍이 안 맞으면 턴부터 포기한다.
-FIT_OR_FOLD = Style("FIT_OR_FOLD", "핏 오어 폴드", 1, open_score=7, call_score=8, reraise_score=11, push_score=7,
-                    bet_strength=1, call_strength=1, bluff=0.6, call_down=0.0, bluff_streets=1)
-# 앞 스트리트는 보통이지만 리버 베팅은 블러프로 의심해 자주 콜한다.
-HERO_CALLER = Style("HERO_CALLER", "히어로 콜러", 1, open_score=8, call_score=8, reraise_score=11, push_score=7,
-                    bet_strength=1, call_strength=1, bluff=0.15, call_down=0.0, river_call_down=0.7)
-# 캐시 게임에서 바이인의 25%만 사서 올인 아니면 폴드로 친다.
-SHORT_STACKER = Style("SHORT_STACKER", "숏스태커", 1, open_score=9, call_score=11, reraise_score=11, push_score=7,
-                      bet_strength=1, call_strength=2, bluff=0.1, call_down=0.0, buy_in=0.25, push_bb=25)
-# 트립스 이상이면 턴까지 체크·콜로 숨겼다가 리버에서 레이즈한다.
-TRAPPER = Style("TRAPPER", "트래퍼", 1, open_score=10, call_score=7, reraise_score=14, push_score=8,
-                bet_strength=1, call_strength=1, bluff=0.05, call_down=0.1, trap=3)
-# 페어 이상이면 체크했다가 베팅이 오면 레이즈한다.
-CHECK_RAISER = Style("CHECK_RAISER", "체크레이저", 1, open_score=8, call_score=9, reraise_score=11, push_score=7,
-                     bet_strength=1, call_strength=1, bluff=0.1, call_down=0.0, check_raise=0.6)
-# 오픈, 레이즈, 베팅을 모두 최소 금액으로 한다.
-MIN_RAISER = Style("MIN_RAISER", "민레이저", 1, open_score=8, call_score=7, reraise_score=11, push_score=7,
-                   bet_strength=1, call_strength=1, bluff=0.2, call_down=0.1, min_raise=True)
-# 판이 스택에 비해 커지면 갑자기 몸을 사린다.
-SCARED_MONEY = Style("SCARED_MONEY", "겁먹은 돈", 1, open_score=10, call_score=9, reraise_score=13, push_score=9,
-                     bet_strength=1, call_strength=1, bluff=0.1, call_down=0.1, scared=True)
-# 평소에는 TAG처럼 치다가 토너먼트 버블 근처에서 극단적으로 조인다.
-BUBBLE_NIT = Style("BUBBLE_NIT", "버블 닛", 1, open_score=8, call_score=9, reraise_score=11, push_score=7,
-                   bet_strength=1, call_strength=1, bluff=0.15, call_down=0.0, semi_bluff=0.5, bubble_tighten=5)
+WHALE = Style("WHALE", "고래", 5, bet_strength=1, call_strength=0, bluff=0.3, call_down=0.5, bet_size=1.2,
+              semi_bluff=0.4, open_scale=1.0, call_scale=5.0, raise_scale=1.0, limp_scale=5.0, push_scale=1.5,
+              cbet=0.5, vs_cbet=0.6, vs_raise=1)
 # 솔버 없이 흉내만 낸 근사다. 블러프·세미블러프와 방어 콜을 고르게 섞는다.
-BALANCED_REG = Style("BALANCED_REG", "균형형 레귤러(근사)", 1, open_score=7, call_score=8, reraise_score=10,
-                     push_score=6, bet_strength=1, call_strength=1, bluff=0.25, call_down=0.3, semi_bluff=0.6)
-MAJOR_WEIGHT = 5  # 빈도가 이 이상이면 주요 성향(빠른 라벨에 바로 보인다)
-STYLES = (TAG, LAG, STATION, NIT, MANIAC, TIGHT_PASSIVE, GLASS_CANNON, FISH, WHALE,
-          DRAW_CHASER, ACE_MAGNET, DONK_BETTOR, TILTER,
-          FIT_OR_FOLD, HERO_CALLER, SHORT_STACKER, TRAPPER, CHECK_RAISER, MIN_RAISER, SCARED_MONEY, BUBBLE_NIT,
-          BALANCED_REG)
+BALANCED_REG = Style("BALANCED_REG", "균형형 레귤러(근사)", 1, bet_strength=1, call_strength=1, bluff=0.25,
+                     call_down=0.3, semi_bluff=0.6, open_scale=1.2, call_scale=1.1, raise_scale=1.3,
+                     cbet=0.55, vs_cbet=0.35, raise_donk=0.3)
+BASE_STYLES = (TAG, LAG, STATION, NIT, MANIAC, TIGHT_PASSIVE, GLASS_CANNON, FISH, WHALE, BALANCED_REG)
+
+
+@dataclass(frozen=True)
+class Trait:
+    """기본 성향에 덧붙는 습관. changes로 Style 필드 일부를 바꾼다."""
+
+    name: str
+    label: str
+    chance: float  # 어울리는 기본 성향에 붙을 확률. 조사된 자료가 없어 가정한 값이다.
+    fits: tuple[Style, ...]  # 논리적으로 어울리는 기본 성향
+    changes: tuple[tuple[str, object], ...]
+
+
+def trait(name, label, chance, fits, **changes) -> Trait:
+    return Trait(name, label, chance, fits, tuple(changes.items()))
+
+
+LOOSE_PASSIVE = (FISH, STATION, WHALE)
+# 드로우라면 팟 오즈와 상관없이 끝까지 따라간다.
+DRAW_CHASER = trait("DRAW_CHASER", "드로우 체이서", 0.3, LOOSE_PASSIVE + (LAG, MANIAC), chase=True)
+# A가 들어 있으면 아무 패나 들어가고, A 원페어에 집착한다.
+ACE_MAGNET = trait("ACE_MAGNET", "에이스 매그넷", 0.25, LOOSE_PASSIVE + (TIGHT_PASSIVE,),
+                   extra_range="A2s+, A2o+", ace_magnet=True)
+# 프리플랍 레이저 앞에서 먼저 베팅(동크 베팅)으로 나간다.
+DONK_BETTOR = trait("DONK_BETTOR", "동크 베터", 0.25, LOOSE_PASSIVE + (TIGHT_PASSIVE,), donk=0.6)
+# 큰 팟을 잃으면 한동안 매니악처럼 친다.
+TILTER = trait("TILTER", "틸터", 0.2, (TAG, LAG, NIT, TIGHT_PASSIVE, GLASS_CANNON, BALANCED_REG), tilt=True)
+# 아래는 드물게 붙는 습관이다.
+# C벳까지는 하지만 플랍이 안 맞으면 턴부터 포기하고, C벳을 받으면 맞지 않은 패는 접는다.
+FIT_OR_FOLD = trait("FIT_OR_FOLD", "핏 오어 폴드", 0.1, (TAG, LAG, NIT, GLASS_CANNON),
+                    bluff_streets=1, cbet=0.8, vs_cbet=0.0)
+# 리버 베팅은 블러프로 의심해 자주 콜한다.
+HERO_CALLER = trait("HERO_CALLER", "히어로 콜러", 0.05, (TAG, LAG, BALANCED_REG), river_call_down=0.7)
+# 캐시 게임에서 바이인의 25%만 사서 올인 아니면 폴드로 친다.
+SHORT_STACKER = trait("SHORT_STACKER", "숏스태커", 0.05, (TAG, NIT, TIGHT_PASSIVE), buy_in=0.25, push_bb=25)
+# 트립스 이상이면 턴까지 체크·콜로 숨겼다가 리버에서 레이즈한다.
+TRAPPER = trait("TRAPPER", "트래퍼", 0.05, (TIGHT_PASSIVE, NIT, FISH, STATION), trap=3)
+# 페어 이상이면 체크했다가 베팅이 오면 레이즈한다.
+CHECK_RAISER = trait("CHECK_RAISER", "체크레이저", 0.05, (TAG, LAG, MANIAC, BALANCED_REG), check_raise=0.6)
+# 오픈, 레이즈, 베팅을 모두 최소 금액으로 한다.
+MIN_RAISER = trait("MIN_RAISER", "민레이저", 0.05, (FISH, STATION, TIGHT_PASSIVE, TAG), min_raise=True)
+# 판이 스택에 비해 커지면 갑자기 몸을 사린다.
+SCARED_MONEY = trait("SCARED_MONEY", "겁먹은 돈", 0.05, (NIT, TIGHT_PASSIVE, FISH, TAG), scared=True, vs_raise=3)
+# 토너먼트 버블 근처에서 극단적으로 조인다.
+BUBBLE_NIT = trait("BUBBLE_NIT", "버블 닛", 0.05, (TAG, NIT, TIGHT_PASSIVE, BALANCED_REG), bubble_scale=0.35)
+TRAITS = (DRAW_CHASER, ACE_MAGNET, DONK_BETTOR, TILTER, FIT_OR_FOLD, HERO_CALLER, SHORT_STACKER, TRAPPER,
+          CHECK_RAISER, MIN_RAISER, SCARED_MONEY, BUBBLE_NIT)
+# 함께 붙으면 모순되는 습관
+CONFLICTS = {frozenset({FIT_OR_FOLD, DRAW_CHASER}), frozenset({FIT_OR_FOLD, HERO_CALLER})}
+MAX_TRAITS = 2
+
+# 라벨 편집에 보이는 이름. 기본 성향은 빈도 5 이상, 습관은 확률 0.2 이상이면 바로 보인다.
+LABELS = [s.label for s in BASE_STYLES] + [t.label for t in TRAITS]
+MAJOR_LABELS = [s.label for s in BASE_STYLES if s.weight >= 5] + [t.label for t in TRAITS if t.chance >= 0.2]
+JOIN = " + "  # 성향과 습관을 잇는 표기(예: '피쉬 + 드로우 체이서')
+
+
+def combine(base: Style, *traits: Trait) -> Style:
+    """기본 성향에 습관을 덧붙인 성향. 이름과 라벨은 'FISH+DRAW_CHASER', '피쉬 + 드로우 체이서'처럼 잇는다."""
+    changes = {key: value for t in traits for key, value in t.changes}
+    name = "+".join([base.name] + [t.name for t in traits])
+    label = JOIN.join([base.label] + [t.label for t in traits])
+    return replace(base, name=name, label=label, **changes)
+
+
+def random_style(rng: random.Random) -> Style:
+    """기본 성향은 빈도(weight)대로 뽑고, 어울리는 습관을 확률(chance)대로 최대 MAX_TRAITS개 붙인다."""
+    base = rng.choices(BASE_STYLES, weights=[s.weight for s in BASE_STYLES])[0]
+    candidates = [t for t in TRAITS if base in t.fits]
+    rng.shuffle(candidates)
+    chosen: list[Trait] = []
+    for t in candidates:
+        if len(chosen) < MAX_TRAITS and rng.random() < t.chance and all(
+                frozenset({t, c}) not in CONFLICTS for c in chosen):
+            chosen.append(t)
+    chosen.sort(key=TRAITS.index)
+    return combine(base, *chosen)
+
+
+# 레인지 키 → 어느 배율을 쓰는지, 성향의 extra_range를 더하는지
+RANGE_SCALES = {
+    "open": ("open_scale", True), "limpers.raise": ("open_scale", True), "limp.call": ("limp_scale", True),
+    "vs_open.raise": ("raise_scale", False), "vs_open.call": ("call_scale", True),
+    "squeeze.raise": ("raise_scale", False),
+    "vs_3bet.raise": ("raise_scale", False), "vs_3bet.call": ("call_scale", False),
+    "vs_4bet.raise": ("raise_scale", False), "vs_4bet.call": ("call_scale", False),
+    "short.push": ("push_scale", False), "short.call": ("push_scale", False),
+}
+
+
+@cache
+def style_range(style: Style, key: str, sub: str = "", bubble: bool = False) -> frozenset[str]:
+    """성향 배율을 적용한 레인지. key는 'open', 'vs_open.call' 같은 RANGE_SCALES의 키, sub는 포지션이다."""
+    table, action = key.split(".") if "." in key else (key, "")
+    data = RANGES[table]
+    if sub:
+        data = data[sub]
+    base = parse(data[action] if action else data)
+    field, with_extra = RANGE_SCALES[key]
+    factor = getattr(style, field) * (style.bubble_scale if bubble else 1)
+    hands = scale(base, factor) if factor else frozenset()
+    if with_extra and style.extra_range:
+        hands |= parse(style.extra_range)
+    return hands
+
+
+def preflop_ranges(style: Style) -> list[tuple[str, frozenset[str], frozenset[str]]]:
+    """just ranges에서 보여 줄 (제목, 레이즈, 콜) 목록."""
+    rows = [(f"오픈 {pos}", style_range(style, "open", pos), style_range(style, "limp.call") if pos != "BTN/SB" else frozenset())
+            for pos in ("UTG", "HJ", "CO", "BTN", "SB")]
+    for group, title in (("early", "초반 포지션"), ("BTN", "버튼"), ("BB", "BB")):
+        rows.append((f"오픈을 받았을 때 · {title} (레이즈=3벳)",
+                     style_range(style, "vs_open.raise", group), style_range(style, "vs_open.call", group)))
+    rows.append(("3벳을 받았을 때 (레이즈=4벳)", style_range(style, "vs_3bet.raise"), style_range(style, "vs_3bet.call")))
+    rows.append((f"숏스택 {style.push_bb}BB 이하 (레이즈=올인, 콜=레이즈 받고 올인)",
+                 style_range(style, "short.push"), style_range(style, "short.call")))
+    return rows
+
+
+def preflop_spot(state: State) -> tuple[int, int, int]:
+    """프리플랍에서 지금까지의 (레이즈 수, 레이즈 전 림퍼 수, 마지막 레이즈 뒤 콜러 수)."""
+    raises = limpers = callers = 0
+    for operation in state.operations:
+        if isinstance(operation, CompletionBettingOrRaisingTo):
+            raises += 1
+            callers = 0
+        elif isinstance(operation, CheckingOrCalling):
+            if raises:
+                callers += 1
+            else:
+                limpers += 1
+    return raises, limpers, callers
+
+
+def street_bettors(state: State) -> list[int]:
+    """지금 스트리트에서 베팅·레이즈한 플레이어 순서."""
+    bettors = []
+    for operation in state.operations:
+        if isinstance(operation, BoardDealing):
+            bettors = []
+        elif isinstance(operation, CompletionBettingOrRaisingTo):
+            bettors.append(operation.player_index)
+    return bettors
 
 
 class StyleBot:
@@ -279,36 +389,69 @@ class StyleBot:
         else:
             state.check_or_call()
 
+    def _range(self, key: str, sub: str = "") -> frozenset[str]:
+        return style_range(self.playing, key, sub, self.on_bubble)
+
     def _preflop(self, state: State) -> None:
         s = self.playing
         player = state.actor_index
+        count = len(state.stacks)
         bb = max(state.blinds_or_straddles)
-        hole = state.hole_cards[player]
-        score = chen_score(hole)
-        if any(repr(c)[0] == "A" for c in hole):
-            score += s.ace_bonus
-        if self.on_bubble:
-            score -= s.bubble_tighten
-        top_bet = max(state.bets)
+        hand = hand_class(state.hole_cards[player])
         stack = state.stacks[player] + state.bets[player]
+        top_bet = max(state.bets)
+        raises, limpers, callers = preflop_spot(state)
+
+        # 포지션: 헤즈업은 0번이 BB, 1번이 버튼·SB. 데드 SB면 0번이 BB다.
+        dead_sb = dead_small_blind(state.blinds_or_straddles)
+        if count == 2:
+            pos = ("BB", "BTN/SB")[player]
+        elif player == 0 and not dead_sb:
+            pos = "SB"
+        elif player == (0 if dead_sb else 1):
+            pos = "BB"
+        else:
+            pos = SEATS_FROM_BUTTON[min(count - 1 - player, len(SEATS_FROM_BUTTON) - 1)]
+
+        def raise_by(amount):
+            self._raise_to(state, amount)
 
         if stack <= s.push_bb * bb:
-            if score >= s.push_score:
-                self._raise_to(state, stack)
+            if hand in self._range("short.push" if raises == 0 else "short.call"):
+                raise_by(stack)
             else:
                 self._fold_or_check(state)
-        elif top_bet <= bb:
-            if score >= s.open_score:
-                self._raise_to(state, 3 * bb)
-            elif score >= s.call_score:
+        elif raises == 0:
+            if hand in self._range("limpers.raise") and (limpers or pos == "BB"):
+                raise_by((3 + limpers) * bb)  # 아이솔레이션
+            elif not limpers and pos != "BB" and hand in self._range("open", pos):
+                raise_by(3 * bb)
+            elif hand in self._range("limp.call"):
                 state.check_or_call()
             else:
                 self._fold_or_check(state)
-        elif score >= s.reraise_score:
-            self._raise_to(state, 3 * top_bet)
-        elif s.scared and top_bet > SCARED_RAISE * stack:
-            self._fold_or_check(state)
-        elif score >= s.call_score:
+        elif raises == 1:
+            group = VS_OPEN_GROUP.get(pos, "BTN")
+            if callers and hand in self._range("squeeze.raise"):
+                raise_by((3 + callers) * top_bet)
+            elif hand in self._range("vs_open.raise", group):
+                raise_by(3 * top_bet)
+            elif s.scared and top_bet > SCARED_RAISE * stack:
+                self._fold_or_check(state)
+            elif hand in self._range("vs_open.call", group):
+                state.check_or_call()
+            else:
+                self._fold_or_check(state)
+        elif raises == 2:
+            if hand in self._range("vs_3bet.raise"):
+                raise_by(2.2 * top_bet)
+            elif hand in self._range("vs_3bet.call") and not (s.scared and top_bet > SCARED_RAISE * stack):
+                state.check_or_call()
+            else:
+                self._fold_or_check(state)
+        elif hand in self._range("vs_4bet.raise"):
+            raise_by(stack)
+        elif hand in self._range("vs_4bet.call"):
             state.check_or_call()
         else:
             self._fold_or_check(state)
@@ -320,10 +463,16 @@ class StyleBot:
         strength = made_strength(state, player)
         hole = [repr(c)[0] for c in state.hole_cards[player]]
         board = [repr(c)[0] for c in state.get_board_cards(0)]
-        if s.ace_bonus and strength == 1 and "A" in hole and ("A" in board or hole == ["A", "A"]):
+        if s.ace_magnet and strength == 1 and "A" in hole and ("A" in board or hole == ["A", "A"]):
             strength = 2
         outs = draw_outs(state, player)
+        raiser = preflop_raiser(state)
+        bettors = street_bettors(state)
         bluff, call_down, semi_bluff = s.bluff, s.call_down, s.semi_bluff
+        if street == 1 and raiser == player and s.cbet is not None:
+            bluff = s.cbet  # C벳
+        if street == 1 and bettors == [raiser] and raiser != player and s.vs_cbet is not None:
+            call_down = s.vs_cbet  # C벳을 받았다
         if street > s.bluff_streets:
             bluff = semi_bluff = 0
         if street == 3 and s.river_call_down is not None:
@@ -336,7 +485,6 @@ class StyleBot:
         trapping = strength >= s.trap and street < 3
 
         if to_call == 0:
-            raiser = preflop_raiser(state)
             donk_spot = raiser not in (None, player) and raiser in state.actor_indices
             if donk_spot and self._chance(s.donk):
                 self._raise_to(state, bet)
@@ -355,12 +503,26 @@ class StyleBot:
         # 다음 한 장에 맞을 확률은 아웃 × 2%로 근사한다. 플랍에서 콜하면 올인이라 두 장을 다 보면 아웃 × 4%.
         all_in = to_call >= state.stacks[player]
         equity = outs * (4 if street == 1 and all_in else 2) / 100
+        draw_ok = equity >= pot_odds or (s.chase and outs > 0)
         check_raising = self._check_raise == (id(state), street) and strength >= 1
         if trapping:
             state.check_or_call()
-        elif strength > s.bet_strength or check_raising:
+        elif check_raising:
             self._raise_to(state, max(state.bets) * 3)
-        elif strength >= s.call_strength or equity >= pot_odds or (s.chase and outs) or self.rng.random() < call_down:
+        elif player in bettors:
+            # 내 베팅이 레이즈(체크레이즈 포함)를 받았다. 더 강한 패만 따라가고 아주 강하면 다시 레이즈한다.
+            need = s.vs_raise if s.vs_raise is not None else s.call_strength + 1
+            if strength > need:
+                self._raise_to(state, max(state.bets) * 3)
+            elif strength >= need or draw_ok:
+                state.check_or_call()
+            else:
+                state.fold()
+        elif raiser == player and bettors and bettors[0] != player and strength >= 1 and self._chance(s.raise_donk):
+            self._raise_to(state, max(state.bets) * 3)  # 프리플랍 레이저로 동크 베팅을 받았다
+        elif strength > s.bet_strength:
+            self._raise_to(state, max(state.bets) * 3)
+        elif strength >= s.call_strength or draw_ok or self.rng.random() < call_down:
             state.check_or_call()
         else:
             state.fold()

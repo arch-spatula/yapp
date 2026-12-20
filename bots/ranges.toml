@@ -1,0 +1,63 @@
+# 기준 프리플랍 레인지(9인, 100BB 안팎, TAG 기준).
+# 솔버 결과가 아니라 포커 책과 교육 자료에서 흔히 보이는 레인지 모양을 참고해 정한 가정값이다.
+# 성향별로는 bots/styles.py의 배율로 넓히거나 좁힌다. 표로 보려면: just ranges TAG
+
+# 아무도 들어오지 않았을 때 오픈 레이즈. 키는 버튼까지 남은 거리로 정한다(6인 UTG는 LJ와 같다).
+[open]
+UTG = "66+, A9s+, KTs+, QTs+, JTs, T9s, AJo+, KQo"
+"UTG+1" = "55+, A8s+, KTs+, QTs+, JTs, T9s, AJo+, KQo"
+"UTG+2" = "55+, A5s+, K9s+, Q9s+, J9s+, T9s, 98s, ATo+, KJo+"
+LJ = "44+, A2s+, K9s+, Q9s+, J9s+, T8s+, 98s, 87s, ATo+, KJo+, QJo"
+HJ = "33+, A2s+, K8s+, Q9s+, J8s+, T8s+, 97s+, 87s, 76s, A9o+, KTo+, QTo+, JTo"
+CO = "22+, A2s+, K6s+, Q8s+, J8s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A8o+, A5o, KTo+, QTo+, JTo"
+BTN = "22+, A2s+, K2s+, Q5s+, J7s+, T7s+, 96s+, 85s+, 74s+, 64s+, 53s+, 43s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o"
+SB = "22+, A2s+, K5s+, Q8s+, J8s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, A7o+, A5o, KTo+, QTo+, JTo"
+"BTN/SB" = "22+, A2s+, K2s+, Q2s+, J4s+, T6s+, 96s+, 85s+, 74s+, 63s+, 53s+, 43s, A2o+, K5o+, Q8o+, J8o+, T8o+, 97o+, 87o"
+
+# 오픈 레이즈를 한 번 받았을 때: raise는 3벳, call은 콜. 키는 내 포지션 묶음이다.
+[vs_open.early]
+raise = "QQ+, AKs, AKo"
+call = "JJ-77, AQs-ATs, KQs, KJs, QJs, JTs, AQo"
+
+[vs_open.middle]
+raise = "JJ+, AQs+, AKo, A5s-A4s"
+call = "TT-55, AJs-ATs, KJs+, QJs, JTs, T9s, AQo-AJo, KQo"
+
+[vs_open.BTN]
+raise = "TT+, AJs+, KQs, AQo+, A5s-A3s"
+call = "99-22, ATs-A6s, KTs+, QTs+, J9s+, T8s+, 98s, 87s, 76s, AJo-ATo, KJo+, QJo"
+
+[vs_open.SB]
+raise = "TT+, AJs+, KQs, AQo+, A5s-A4s"
+call = "99-66, ATs, KJs, QJs, JTs"
+
+[vs_open.BB]
+raise = "JJ+, AQs+, AKo, A5s-A4s"
+call = "TT-22, AJs-A2s, K2s+, Q6s+, J7s+, T7s+, 96s+, 85s+, 75s+, 64s+, 54s, AJo-A7o, KTo+, QTo+, JTo, T9o"
+
+# 오픈 + 콜러가 있을 때 3벳(스퀴즈).
+[squeeze]
+raise = "TT+, AQs+, AKo, A5s"
+
+# 3벳을 받았을 때: raise는 4벳, call은 콜.
+[vs_3bet]
+raise = "QQ+, AKs, AKo, A5s"
+call = "JJ-88, AQs-AJs, KQs, QJs, JTs, AQo"
+
+# 4벳 이상을 받았을 때: raise는 올인, call은 콜.
+[vs_4bet]
+raise = "QQ+, AKs, AKo"
+call = "JJ, AQs"
+
+# 림퍼만 있을 때: raise는 아이솔레이션, call은 따라 림프(아래 limp 레인지를 쓰는 성향만).
+[limpers]
+raise = "77+, A9s+, KTs+, QJs, AJo+, KQo"
+
+# 레크리에이션 플레이어가 레이즈 대신 림프하는 레인지. TAG 같은 성향은 쓰지 않는다(limp_scale = 0).
+[limp]
+call = "22+, A2s+, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 75s+, 64s+, 54s, A9o+, KTo+, QTo+, JTo"
+
+# 숏스택(push_bb 이하): push는 아무도 레이즈하지 않았을 때 올인, call은 레이즈를 받았을 때 올인·콜.
+[short]
+push = "22+, A2s+, K8s+, Q9s+, J9s+, T9s, A7o+, KTo+, QJo"
+call = "77+, ATs+, KQs, AJo+"

@@ -4,11 +4,21 @@ import warnings
 
 from pokerkit import NoLimitTexasHoldem
 
-from bots.styles import (CHECK_RAISER, DONK_BETTOR, MANIAC, MIN_RAISER, SHORT_STACKER, TAG, TILTER, BUBBLE_NIT,
-                         TILT_HANDS, StyleBot, draw_outs, made_strength)
+import bots.styles as styles
+from bots.styles import (FISH, GLASS_CANNON, LAG, MANIAC, NIT, STATION, TAG, TILT_HANDS, StyleBot, combine,
+                         draw_outs, made_strength)
 from simulations.cash import run_cash
 from simulations.hand import AUTOMATIONS, chip_divmod
 from simulations.tournament import load_structure
+
+# 습관은 어울리는 기본 성향에 붙여서 쓴다.
+CHECK_RAISER = combine(TAG, styles.CHECK_RAISER)
+DONK_BETTOR = combine(FISH, styles.DONK_BETTOR)
+MIN_RAISER = combine(TAG, styles.MIN_RAISER)
+TILTER = combine(TAG, styles.TILTER)
+BUBBLE_NIT = combine(TAG, styles.BUBBLE_NIT)
+SHORT_STACKER = combine(TAG, styles.SHORT_STACKER)
+FIT_OR_FOLD = combine(TAG, styles.FIT_OR_FOLD)
 
 # 정해 둔 카드를 돌리면 자동으로 태운 카드와 겹친다는 경고가 나온다. 판정에는 영향이 없다.
 warnings.filterwarnings("ignore", "A card being dealt")
@@ -144,16 +154,17 @@ class StyleBehaviorTest(unittest.TestCase):
 
     def test_bubble_nit_tightens_only_on_bubble(self):
         bot = StyleBot(BUBBLE_NIT, random.Random(0))
-        def open_with_kq():
+        # 버튼 55는 평소 오픈 레인지(44%)에 있지만 버블에서 좁힌 레인지(15%)에는 없다.
+        def open_with_55():
             game = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)
             state = game([20000] * 3, 3)
-            for hole in ("2c3d", "4h5h", "KsQd"):
+            for hole in ("2c3d", "4h5h", "5s5d"):
                 state.deal_hole(hole)
             bot.act(state)
             return state.bets[2]
-        self.assertEqual(open_with_kq(), 600)
+        self.assertEqual(open_with_55(), 600)
         bot.bubble(True)
-        self.assertEqual(open_with_kq(), 0)
+        self.assertEqual(open_with_55(), 0)
 
     def test_short_stacker_buys_quarter(self):
         structure = load_structure("simulations/structures/cash-9max.toml")
@@ -162,6 +173,44 @@ class StyleBehaviorTest(unittest.TestCase):
         self.assertEqual(bots["숏"].buy_in_amount(structure["buy_in"]), structure["buy_in"] // 4)
         net = run_cash(structure, bots, 50, rng)
         self.assertEqual(sum(net.values()), 0)
+
+
+class PostflopResponseTest(unittest.TestCase):
+    """헤즈업 flop_state에서 1번(버튼)이 프리플랍 레이저, 0번(BB)이 플랍에서 먼저 행동한다."""
+
+    def decisions(self, style, holes, actions, seeds=200):
+        counts = {}
+        for seed in range(seeds):
+            state = flop_state(holes, "Ks9c4d")
+            for action in actions:
+                state.check_or_call() if action == "c" else state.complete_bet_or_raise_to(int(action[2:]))
+            ops = len(state.operations)
+            StyleBot(style, random.Random(seed)).act(state)
+            name = type(state.operations[ops]).__name__
+            counts[name] = counts.get(name, 0) + 1
+        return counts
+
+    def test_cbet_frequency_follows_style(self):
+        tag = self.decisions(TAG, ["7h2c", "AhQd"], ["c"]).get("CompletionBettingOrRaisingTo", 0)
+        nit = self.decisions(NIT, ["7h2c", "AhQd"], ["c"]).get("CompletionBettingOrRaisingTo", 0)
+        self.assertGreater(tag, nit + 40)  # 0.6 대 0.3, 아무것도 없는 A하이
+
+    def test_facing_cbet(self):
+        # BB가 체크하고 레이저가 C벳 600. 7-2로 피트 오어 폴드는 늘 접고 콜링 스테이션은 자주 따라간다.
+        self.assertEqual(self.decisions(FIT_OR_FOLD, ["7h2c", "AhQd"], ["c", "b 600"]), {"Folding": 200})
+        self.assertGreater(self.decisions(STATION, ["7h2c", "AhQd"], ["c", "b 600"]).get("CheckingOrCalling", 0), 100)
+
+    def test_facing_check_raise(self):
+        # 레이저가 탑 페어로 C벳했다가 체크레이즈를 받는다. 유리대포는 접고 콜링 스테이션은 따라간다.
+        actions = ["c", "b 600", "b 1800"]
+        self.assertEqual(self.decisions(GLASS_CANNON, ["7h2c", "AsKd"], actions), {"Folding": 200})
+        self.assertEqual(self.decisions(STATION, ["7h2c", "AsKd"], actions), {"CheckingOrCalling": 200})
+
+    def test_facing_donk_bet(self):
+        # 레이저가 탑 페어로 동크 베팅을 받는다. LAG는 자주 레이즈하고 콜링 스테이션은 콜만 한다.
+        lag = self.decisions(LAG, ["7h2c", "AsKd"], ["b 400"])
+        self.assertGreater(lag.get("CompletionBettingOrRaisingTo", 0), 60)
+        self.assertEqual(self.decisions(STATION, ["7h2c", "AsKd"], ["b 400"]), {"CheckingOrCalling": 200})
 
 
 def _quiet_state():
