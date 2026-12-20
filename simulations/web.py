@@ -19,7 +19,7 @@ from pokerkit import ChipsPushing, Folding, HandHistory, HoleCardsShowingOrMucki
 from bots.styles import MAJOR_WEIGHT, STYLES
 from simulations.cash import run_cash
 from simulations.hand import CHIP_UNIT
-from simulations.human import HumanPlayer, position
+from simulations.human import HumanPlayer, blinds_text, dead_small_blind, position
 from simulations.tournament import load_structure, make_bots, run_tournament
 
 PAGE = Path(__file__).with_name("web.html")
@@ -105,7 +105,7 @@ class WebPlayer(HumanPlayer):
             cards = mine if i == me else shown.get(i)
             seats.append({
                 "name": name,
-                "position": position(i, len(self.names)),
+                "position": position(i, len(self.names), dead_small_blind(state.blinds_or_straddles)),
                 "stack": state.stacks[i],
                 "bet": state.bets[i],
                 "folded": i in folded,
@@ -121,11 +121,9 @@ class WebPlayer(HumanPlayer):
             if state.can_complete_bet_or_raise_to():
                 prompt["min_raise"] = state.min_completion_betting_or_raising_to_amount
                 prompt["max_raise"] = state.max_completion_betting_or_raising_to_amount
-        sb, bb = state.blinds_or_straddles[:2]
-        ante = max(state.antes)
         return {
             "title": self.title,
-            "blinds": f"{sb}/{bb}" + (f" · BB 앤티 {ante}" if ante else ""),
+            "blinds": blinds_text(state),
             "seats": seats,
             "board": [repr(c) for c in state.get_board_cards(0)],
             "pot": state.total_pot_amount,

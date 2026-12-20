@@ -11,7 +11,7 @@ from pokerkit import ChipsPushing, HandHistory
 from pokerkit.notation import parse_action
 
 from simulations.hand import chip_divmod
-from simulations.human import position
+from simulations.human import dead_small_blind, position
 
 # 라이브 9인 기준으로 흔히 쓰는 대략적인 범위(%). 출처가 있는 기준이 아니라 통념이므로 참고만 한다.
 REFERENCE = {
@@ -56,6 +56,7 @@ def analyze_hand(hh: HandHistory, stats: dict) -> None:
     names = hh.players
     n = len(names)
     bb = max(hh.blinds_or_straddles)
+    dead_sb = dead_small_blind(hh.blinds_or_straddles)
     state = hh.create_state()
 
     raises = 0  # 프리플랍 레이즈 수
@@ -131,8 +132,8 @@ def analyze_hand(hh: HandHistory, stats: dict) -> None:
         s.net_bb += state.payoffs[i] / bb
         s.count("VPIP", i in vpip)
         s.count("PFR", i in pfr)
-        s.count(f"VPIP@{position(i, n)}", i in vpip)
-        s.count(f"PFR@{position(i, n)}", i in pfr)
+        s.count(f"VPIP@{position(i, n, dead_sb)}", i in vpip)
+        s.count(f"PFR@{position(i, n, dead_sb)}", i in pfr)
         if i in saw_flop:
             s.count("WTSD", i in showdown)
         if i in showdown:

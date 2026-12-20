@@ -54,17 +54,51 @@ class LevelTest(unittest.TestCase):
 
 class BalanceTest(unittest.TestCase):
     def test_merges_and_evens_tables(self):
-        tables = [Table(1, list("abcdefghi")), Table(2, list("jk")), Table(3, list("lmn"))]
+        tables = [Table(1, list("abcdefghi"), 9), Table(2, list("jk"), 9), Table(3, list("lmn"), 9)]
         balance(tables, 9)
-        self.assertEqual(sorted(len(t.seats) for t in tables), [7, 7])
-        self.assertEqual(sorted(sum((t.seats for t in tables), [])), list("abcdefghijklmn"))
+        self.assertEqual(sorted(len(t.players) for t in tables), [7, 7])
+        self.assertEqual(sorted(sum((t.players for t in tables), [])), list("abcdefghijklmn"))
 
-    def test_button_stays_after_player_joins(self):
-        table = Table(1, list("abc"))  # 첫 판 버튼은 c
-        table.move_button()
-        self.assertEqual(table.order()[-1], "a")
-        table.seats.append("e")  # balance가 옮겨 온 사람은 끝에 앉는다
-        self.assertEqual(table.order(), list("bcea"))  # 버튼은 그대로 a, 새로 온 e는 블라인드 다음
+
+class DeadButtonTest(unittest.TestCase):
+    """TDA 데드 버튼: BB는 매 판 한 칸씩 앞으로 가고, SB·버튼은 직전 BB·SB 자리를 따른다."""
+
+    def test_normal_rotation(self):
+        table = Table(1, list("ABCDE"), 9)
+        self.assertEqual(table.next_hand(), (list("ABCDE"), False))  # SB A, BB B, 버튼 E
+        self.assertEqual(table.next_hand(), (list("BCDEA"), False))
+
+    def test_big_blind_busts_gives_dead_small_blind(self):
+        table = Table(1, list("ABCDE"), 9)
+        table.next_hand()  # SB A, BB B
+        table.remove("B")
+        # B 자리(다음 판 SB)가 비어 SB가 없다. UTG였던 C가 혼자 BB, 버튼은 A.
+        self.assertEqual(table.next_hand(), (list("CDEA"), True))
+        self.assertEqual(table.next_hand(), (list("CDEA"), False))  # 다음 판은 SB C, BB D
+
+    def test_small_blind_busts_gives_dead_button(self):
+        table = Table(1, list("ABCDE"), 9)
+        table.next_hand()  # SB A, BB B, 버튼 E
+        table.remove("A")
+        # 버튼은 A의 빈자리(데드 버튼)라 E가 마지막에 행동한다. SB B, BB C.
+        self.assertEqual(table.next_hand(), (list("BCDE"), False))
+
+    def test_heads_up_alternates_big_blind(self):
+        table = Table(1, list("ABC"), 9)
+        table.next_hand()  # SB A, BB B, 버튼 C
+        table.remove("C")
+        self.assertEqual(table.next_hand(), (list("AB"), False))  # BB A(B 다음 사람), 버튼·SB B
+        self.assertEqual(table.next_hand(), (list("BA"), False))
+
+    def test_moved_player_avoids_button_and_small_blind(self):
+        table = Table(1, list("ABCDE"), 9)
+        table.next_hand()  # SB A, BB B. 다음 판 버튼 A, SB B
+        table.remove("A")
+        table.remove("B")
+        table.seat("Z")
+        self.assertNotIn(table.seats.index("Z"), (0, 1))
+        self.assertEqual(table.seats.index("Z"), 5)  # BB B 다음 빈자리 중 첫 자리
+        self.assertEqual(table.next_hand(), (list("CDEZ"), True))
 
 
 class TournamentTest(unittest.TestCase):

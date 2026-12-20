@@ -71,11 +71,16 @@ class MadeStrengthTest(unittest.TestCase):
         self.assertEqual(self.strength("2c3d", "AhKhQh7h4h"), 0)  # 보드 플러시
         self.assertEqual(self.strength("2c3d", "KsKh5d5cJs"), 0)  # 보드 투 페어
         self.assertEqual(self.strength("2c3d", "7s7h7d"), 0)  # 보드 트립스
+        self.assertEqual(self.strength("2c3d", "9sTsJsQsKs"), 0)  # 보드 스트레이트 플러시
+        self.assertEqual(self.strength("Ah2c", "KsKh5d5cJs"), 0)  # 키커만 나아진 투 페어
 
     def test_my_cards_improve_the_board(self):
         self.assertEqual(self.strength("5h5s", "KsKd5d"), 6)  # 보드 페어 위의 풀하우스
         self.assertEqual(self.strength("AsKs", "Ks7d2c"), 1)  # 탑 페어
         self.assertEqual(self.strength("2h3h", "AhKhQh7h4c"), 5)  # 내 카드로 만든 플러시
+        self.assertEqual(self.strength("TcJd", "5s6h7d8c9s"), 4)  # 보드 스트레이트 위의 넛 스트레이트
+        self.assertEqual(self.strength("As2d", "KsQs9s5s3s"), 5)  # 보드 플러시 위의 넛 플러시
+        self.assertEqual(self.strength("3h4d", "2s2h2d3c3s"), 6)  # 33322 > 보드 22233
 
 
 class StyleBehaviorTest(unittest.TestCase):

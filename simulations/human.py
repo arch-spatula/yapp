@@ -32,8 +32,22 @@ MIDDLE_POSITIONS = {
 }
 
 
-def position(index: int, count: int) -> str:
-    """포지션 순서(SB, BB, ..., 버튼)의 index를 이름으로 바꾼다."""
+def dead_small_blind(blinds) -> bool:
+    """SB 자리가 비어 BB만 낸 판인지(TDA 데드 스몰 블라인드). 이때는 0번이 BB다."""
+    return len(blinds) > 2 and blinds[0] > blinds[1]
+
+
+def blinds_text(state: State) -> str:
+    blinds = state.blinds_or_straddles
+    text = f"데드 SB/{blinds[0]}" if dead_small_blind(blinds) else f"{blinds[0]}/{blinds[1]}"
+    ante = max(state.antes)
+    return text + (f" · BB 앤티 {ante}" if ante else "")
+
+
+def position(index: int, count: int, dead_sb: bool = False) -> str:
+    """포지션 순서(SB, BB, ..., 버튼)의 index를 이름으로 바꾼다. dead_sb면 순서가 (BB, ..., 버튼)이다."""
+    if dead_sb:
+        return position(index + 1, count + 1)  # 빈 SB 자리가 있는 것으로 센다
     if count == 2:
         return ("BB", "BTN/SB")[index]
     if index in (0, 1):
@@ -52,12 +66,11 @@ class HumanPlayer:
     def hand_start(self, names: list[str], state: State) -> None:
         self.names = names
         self.seen = 0
-        sb, bb = state.blinds_or_straddles[:2]
-        ante = max(state.antes)
-        self.say(f"\n── 새 판 · 블라인드 {sb}/{bb}" + (f" · BB 앤티 {ante}" if ante else ""))
+        self.say(f"\n── 새 판 · 블라인드 {blinds_text(state)}")
+        dead_sb = dead_small_blind(state.blinds_or_straddles)
         for i, (n, stack) in enumerate(zip(names, state.starting_stacks)):
             me = "  ← 나" if n == self.name else ""
-            self.say(f"  {position(i, len(names)):7} {n:12} {stack:>9}{me}")
+            self.say(f"  {position(i, len(names), dead_sb):7} {n:12} {stack:>9}{me}")
 
     def hand_over(self, state: State) -> None:
         self._show_new_operations(state)

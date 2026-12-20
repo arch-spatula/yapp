@@ -54,43 +54,76 @@ def level_at(structure: dict, round_index: int) -> tuple[int, int, int, int]:
 
 
 class Table:
-    def __init__(self, number: int, players: list[str]):
+    """빈자리까지 기억하는 고정 좌석 테이블. 버튼과 블라인드는 TDA 데드 버튼 규칙을 따른다.
+
+    BB는 매 판 다음 사람에게 한 칸씩 간다. SB는 직전 판 BB 자리, 버튼은 직전 판 SB 자리다.
+    그 자리가 비었으면 SB 없이(데드 스몰 블라인드), 빈자리에 버튼을 두고(데드 버튼) 진행한다.
+    헤즈업이면 BB가 아닌 사람이 버튼이자 SB다.
+    """
+
+    def __init__(self, number: int, players: list[str], size: int):
         self.number = number
-        self.seats = list(players)
-        self.button = len(self.seats) - 1  # seats 안의 버튼 위치
+        self.seats: list[str | None] = list(players) + [None] * (size - len(players))
+        # 첫 판이 SB 0번 자리, BB 그다음 사람, 버튼 마지막 사람이 되도록 "직전 판"을 꾸며 둔다.
+        self.sb_seat = len(players) - 1
+        self.bb_seat = 0
 
-    def order(self) -> list[str]:
-        """포지션 순서(SB, BB, ..., 버튼)."""
-        b = self.button % len(self.seats)
-        return self.seats[b + 1:] + self.seats[:b + 1]
+    @property
+    def players(self) -> list[str]:
+        return [p for p in self.seats if p is not None]
 
-    def move_button(self) -> None:
-        # 항상 seats 안의 위치로 둔다. len(seats)로 남기면 끝에 새로 앉은 사람이 버튼이 된다.
-        self.button = (self.button + 1) % len(self.seats)
+    def _next_occupied(self, seat: int) -> int:
+        n = len(self.seats)
+        return next(s % n for s in range(seat + 1, seat + 1 + n) if self.seats[s % n] is not None)
+
+    def next_hand(self) -> tuple[list[str], bool]:
+        """다음 판의 포지션 순서(SB, BB, ..., 버튼)와 데드 스몰 블라인드 여부를 돌려주고 블라인드를 옮긴다."""
+        bb = self._next_occupied(self.bb_seat)
+        if len(self.players) == 2:
+            button = self._next_occupied(bb)
+            self.sb_seat, self.bb_seat = button, bb
+            return [self.seats[bb], self.seats[button]], False
+        sb = self.bb_seat
+        dead_sb = self.seats[sb] is None
+        first = bb if dead_sb else sb
+        n = len(self.seats)
+        order = [self.seats[s % n] for s in range(first, first + n) if self.seats[s % n] is not None]
+        self.sb_seat, self.bb_seat = sb, bb
+        return order, dead_sb
 
     def remove(self, player: str) -> None:
-        i = self.seats.index(player)
-        del self.seats[i]
-        if i <= self.button:
-            self.button -= 1
+        self.seats[self.seats.index(player)] = None
+
+    def seat(self, player: str) -> None:
+        """옮겨 온 플레이어를 빈자리에 앉힌다.
+
+        TDA처럼 다음 판 버튼·SB 자리(와 그 사이)는 피하고, 가장 먼저 BB가 돌아오는 자리에 앉힌다.
+        """
+        n = len(self.seats)
+        empty = [s % n for s in range(self.bb_seat + 1, self.bb_seat + 1 + n) if self.seats[s % n] is None]
+        # 다음 판 버튼 자리는 직전 SB 자리, 다음 판 SB 자리는 직전 BB 자리다.
+        span = (self.bb_seat - self.sb_seat) % n
+        blocked = {(self.sb_seat + k) % n for k in range(span + 1)}
+        allowed = [s for s in empty if s not in blocked] or empty
+        self.seats[allowed[0]] = player
 
 
 def balance(tables: list[Table], seats: int) -> None:
     """테이블을 합칠 수 있으면 합치고, 인원 차이가 2명 이상이면 옮긴다."""
-    tables[:] = [t for t in tables if t.seats]
-    while len(tables) > 1 and sum(len(t.seats) for t in tables) <= (len(tables) - 1) * seats:
-        broken = min(tables, key=lambda t: len(t.seats))
+    tables[:] = [t for t in tables if t.players]
+    while len(tables) > 1 and sum(len(t.players) for t in tables) <= (len(tables) - 1) * seats:
+        broken = min(tables, key=lambda t: len(t.players))
         tables.remove(broken)
-        for player in broken.seats:
-            min(tables, key=lambda t: len(t.seats)).seats.append(player)
+        for player in broken.players:
+            min(tables, key=lambda t: len(t.players)).seat(player)
     while True:
-        big = max(tables, key=lambda t: len(t.seats))
-        small = min(tables, key=lambda t: len(t.seats))
-        if len(big.seats) - len(small.seats) <= 1:
+        big = max(tables, key=lambda t: len(t.players))
+        small = min(tables, key=lambda t: len(t.players))
+        if len(big.players) - len(small.players) <= 1:
             break
-        player = big.order()[1]  # 다음 판 BB가 될 사람을 옮긴다
+        player = big.seats[big._next_occupied(big.bb_seat)]  # 다음 판 BB가 될 사람을 옮긴다
         big.remove(player)
-        small.seats.append(player)
+        small.seat(player)
 
 
 @dataclass
@@ -111,7 +144,7 @@ def run_tournament(structure: dict, bots: dict, rng: random.Random, record: list
     players = list(bots)
     rng.shuffle(players)
     table_count = math.ceil(len(players) / seats)
-    tables = [Table(i + 1, players[i::table_count]) for i in range(table_count)]
+    tables = [Table(i + 1, players[i::table_count], seats) for i in range(table_count)]
 
     stacks = dict.fromkeys(players, start)
     entries = dict.fromkeys(players, 1)
@@ -139,13 +172,13 @@ def run_tournament(structure: dict, bots: dict, rng: random.Random, record: list
             addon_done = True
 
         for table in list(tables):
-            if len(table.seats) < 2:
+            if len(table.players) < 2:
                 continue
-            order = table.order()
-            state, hh = play_hand([bots[p] for p in order], [stacks[p] for p in order], sb, bb, ante, rng, order)
+            order, dead_sb = table.next_hand()
+            state, hh = play_hand([bots[p] for p in order], [stacks[p] for p in order], sb, bb, ante, rng, order,
+                                  dead_sb=dead_sb)
             before = {p: stacks[p] for p in order}
             stacks.update(zip(order, state.stacks))
-            table.move_button()
             if record is not None:
                 hh.event = structure["name"]
                 hh.hand = len(record) + 1

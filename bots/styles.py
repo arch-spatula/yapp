@@ -8,7 +8,7 @@ import random
 from collections import Counter
 from dataclasses import dataclass
 
-from pokerkit import BoardDealing, CompletionBettingOrRaisingTo, Label, State
+from pokerkit import BoardDealing, CompletionBettingOrRaisingTo, Label, StandardHighHand, State
 
 from simulations.hand import CHIP_UNIT
 
@@ -37,29 +37,32 @@ def chen_score(cards) -> float:
 
 
 def board_strength(board: list[str]) -> int:
-    """보드 카드만으로 만든 족보 등급. 스트레이트와 플러시는 보드 5장이 다 깔렸을 때만 된다."""
+    """보드 3~4장만으로 만든 족보 등급. 이때는 스트레이트와 플러시가 나올 수 없다."""
     counts = sorted(Counter(c[0] for c in board).values(), reverse=True)
     if counts[0] == 4:
         return 7
-    if counts[:2] == [3, 2]:
-        return 6
-    if len(board) == 5 and len({c[1] for c in board}) == 1:
-        return 5
-    values = {RANK_ORDER.index(c[0]) + 2 for c in board}
-    values |= {1} if 14 in values else set()
-    if len(board) == 5 and any(set(range(low, low + 5)) <= values for low in range(1, 11)):
-        return 4
     return {3: 3, 2: 2 if counts[:2] == [2, 2] else 1}.get(counts[0], 0)
+
+
+KICKER_ONLY = {0, 1, 2, 3, 7}  # 보드와 같은 등급이면 키커 차이뿐인 족보(하이카드, 페어, 투 페어, 트립스, 포카드)
 
 
 def made_strength(state: State, player: int) -> int:
     """내 카드가 보탠 족보 등급(0=하이카드 ~ 8=스트레이트 플러시).
 
-    보드만으로 이미 만들어진 족보보다 높지 않으면 0이다. 보드 페어 위의 페어·투 페어는 한 등급 내린다.
+    보드만으로 만든 족보보다 낫지 않으면 0이다. 보드 5장이 다 깔리면 실제 족보 값으로 비교해서,
+    보드 스트레이트 위의 더 높은 스트레이트 같은 같은 등급의 더 좋은 패는 인정하고 키커 차이는 인정하지 않는다.
+    보드 페어 위의 페어·투 페어는 한 등급 내린다.
     """
-    strength = LABEL_ORDER.index(state.get_hand(player, 0, 0).entry.label)
+    hand = state.get_hand(player, 0, 0)
+    strength = LABEL_ORDER.index(hand.entry.label)
     board = [repr(c) for c in state.get_board_cards(0)]
-    if strength <= board_strength(board):
+    if len(board) == 5:
+        board_hand = StandardHighHand("".join(board))
+        same = strength == LABEL_ORDER.index(board_hand.entry.label)
+        if same and (strength in KICKER_ONLY or hand <= board_hand):
+            return 0
+    elif strength <= board_strength(board):
         return 0
     board_paired = len({c[0] for c in board}) < len(board)
     if board_paired and strength in (1, 2):

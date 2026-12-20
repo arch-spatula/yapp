@@ -3,7 +3,7 @@ import random
 import unittest
 
 from simulations.hand import play_hand
-from simulations.human import HumanPlayer
+from simulations.human import HumanPlayer, position
 from simulations.tournament import load_structure, make_bots, run_tournament
 
 
@@ -12,6 +12,14 @@ def scripted(*first, then="c"):
     answers = itertools.chain(first, itertools.repeat(then))
     lines = []
     return HumanPlayer("나", ask=lambda prompt: next(answers), say=lines.append), lines
+
+
+class PositionTest(unittest.TestCase):
+    def test_positions(self):
+        self.assertEqual([position(i, 6) for i in range(6)], ["SB", "BB", "UTG", "HJ", "CO", "BTN"])
+        self.assertEqual([position(i, 2) for i in range(2)], ["BB", "BTN/SB"])
+        # 데드 스몰 블라인드: 0번이 BB, 빈 SB 자리를 센 6인 테이블과 같은 이름
+        self.assertEqual([position(i, 5, dead_sb=True) for i in range(5)], ["BB", "UTG", "HJ", "CO", "BTN"])
 
 
 class HumanPlayerTest(unittest.TestCase):

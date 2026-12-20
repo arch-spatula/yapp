@@ -28,14 +28,16 @@ def chip_divmod(amount: int, count: int) -> tuple[int, int]:
     return quotient * CHIP_UNIT, remainder * CHIP_UNIT + amount % CHIP_UNIT
 
 
-def play_hand(bots, stacks, sb, bb, bb_ante, rng, names=None):
+def play_hand(bots, stacks, sb, bb, bb_ante, rng, names=None, dead_sb=False):
     """한 판을 끝까지 진행하고 최종 상태와 HandHistory를 돌려준다.
 
     bots와 stacks는 포지션 순서(SB, BB, ..., 버튼)다. 헤즈업이면 PokerKit이
     마지막 좌석(버튼)을 SB로 바꿔 준다. BB 앤티는 BB가 낸다.
+    dead_sb면 SB 자리가 비어 SB 없이 진행한다. 이때 순서는 (BB, ..., 버튼)이고 0번이 BB다.
     hand_start(names, state)나 hand_over(state)가 있는 플레이어에게는 판 시작과 끝을 알린다.
     """
-    game = NoLimitTexasHoldem(AUTOMATIONS, False, {1: bb_ante}, (sb, bb), bb, divmod=chip_divmod)
+    antes, blinds = ({0: bb_ante}, (bb,)) if dead_sb else ({1: bb_ante}, (sb, bb))
+    game = NoLimitTexasHoldem(AUTOMATIONS, False, antes, blinds, bb, divmod=chip_divmod)
     state = game(stacks, len(stacks))
 
     deck = sorted(state.deck_cards, key=repr)
