@@ -172,6 +172,20 @@ class PreflopSpotTest(unittest.TestCase):
         self.assertEqual(self.act(TAG, holes, ["r 600"] + ["f"] * 5, stacks)[0], CALL)
         self.assertEqual(self.act(TAG, holes, ["r 2000"] + ["f"] * 5, [20000, 20000, 2000] + [20000] * 6)[0], FOLD)
 
+    def test_short_all_in_under_raise_keeps_deep_depth(self):
+        # UTG(2번)가 1.5BB로 짧게 올인했다(풀 레이즈 아님). UTG+1 TAG 100BB는 AQs로 3BB 오픈하듯 올리고 전 스택을 밀지 않는다.
+        holes = ["8c3h", "7d2s", "4h4d", "AsQs"] + JUNK[3:]
+        action, state = self.act(TAG, holes, ["r 300"], [20000, 20000, 300] + [20000] * 6)
+        self.assertEqual(action, RAISE)
+        self.assertEqual(state.bets[3], 600)
+
+    def test_deep_bot_calls_short_shove(self):
+        # UTG가 10BB 올인했다. UTG+1 TAG 100BB는 77로 콜만 하고 다시 올인하지 않는다.
+        holes = ["8c3h", "7d2s", "4h4d", "7h7c"] + JUNK[3:]
+        action, state = self.act(TAG, holes, ["r 2000"], [20000, 20000, 2000] + [20000] * 6)
+        self.assertEqual(action, CALL)
+        self.assertEqual(state.bets[3], 2000)
+
     def test_short_depth_opens_smaller(self):
         action, state = self.act(TAG, JUNK + ["AsKd"], ["f"] * 6, stacks=[6000] * 9)  # 30BB
         self.assertEqual(action, RAISE)

@@ -286,13 +286,15 @@ DEPTH_SCALES = {"open_scale": "open", "limp_scale": "open", "call_scale": "call"
 def effective_stack(state: State, player: int) -> int:
     """내 스택과, 폴드하지 않은 상대 중 가장 큰 스택 가운데 작은 쪽(이번 스트리트에 낸 베팅 포함).
 
-    레이즈가 나왔으면 BB보다 많이 낸 상대(레이저와 그 콜러)만 본다. 10BB 올인을 받았을 때
-    뒤에 남은 깊은 블라인드 때문에 100BB 레인지로 콜하지 않게 한다.
+    프리플랍에서 풀 레이즈가 나왔으면 마지막 풀 레이즈 금액 이상을 낸 상대(레이저와 그 콜러)만 본다.
+    10BB 올인을 받았을 때 뒤에 남은 깊은 블라인드 때문에 100BB 레인지로 콜하지 않게 한다.
+    풀 레이즈가 안 되는 짧은 올인은 preflop_spot처럼 레이즈로 치지 않는다.
     """
     def total(i):
         return state.stacks[i] + state.bets[i]
     others = [i for i in range(len(state.stacks)) if i != player and state.statuses[i]]
-    raised = [i for i in others if state.bets[i] > max(state.blinds_or_straddles)]
+    level = _preflop_actions(state)[3]
+    raised = [i for i in others if state.bets[i] >= level] if level else []
     return min(total(player), max(total(i) for i in raised or others))
 
 
@@ -346,7 +348,12 @@ def preflop_spot(state: State) -> tuple[int, int, int]:
 
     직전 레이즈만큼 올리지 못한 짧은 올인은 레이즈로 세지 않는다(액션을 다시 열지 않는다).
     """
-    raises = limpers = callers = 0
+    return _preflop_actions(state)[:3]
+
+
+def _preflop_actions(state: State) -> tuple[int, int, int, int]:
+    """preflop_spot의 세 값과 마지막 풀 레이즈 금액(없으면 0)."""
+    raises = limpers = callers = full = 0
     level = increment = max(state.blinds_or_straddles)
     for operation in state.operations:
         if isinstance(operation, CompletionBettingOrRaisingTo):
@@ -354,13 +361,14 @@ def preflop_spot(state: State) -> tuple[int, int, int]:
                 raises += 1
                 callers = 0
                 increment = operation.amount - level
+                full = operation.amount
             level = max(level, operation.amount)
         elif isinstance(operation, CheckingOrCalling):
             if raises:
                 callers += 1
             else:
                 limpers += 1
-    return raises, limpers, callers
+    return raises, limpers, callers, full
 
 
 def street_actions(state: State) -> list[tuple[int, bool]]:
@@ -460,10 +468,12 @@ class StyleBot:
             self._raise_to(state, amount)
 
         if self._depth == PUSH:
-            if hand in self._range("short.push" if raises == 0 else "short.call"):
-                raise_by(stack)
-            else:
+            if hand not in self._range("short.push" if raises == 0 else "short.call"):
                 self._fold_or_check(state)
+            elif raises and stack > effective_stack(state, player):
+                state.check_or_call()  # 상대가 짧아서 푸시폴드다. 내가 더 깊으면 올인을 다시 하지 않고 콜만 한다.
+            else:
+                raise_by(stack)
         elif raises == 0:
             if hand in self._range("limpers.raise") and (limpers or pos == "BB"):
                 raise_by((DEPTHS[self._depth]["open_bb"] + limpers) * bb)  # 아이솔레이션

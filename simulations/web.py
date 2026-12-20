@@ -165,7 +165,7 @@ def serve(hub: Hub, port: int) -> ThreadingHTTPServer:
                 self._send(json.dumps(range_view(url.query), ensure_ascii=False).encode(), "application/json; charset=utf-8")
             elif url.path == "/ranges":
                 self._send(RANGES_PAGE.read_bytes(), "text/html; charset=utf-8")
-            elif self.path == "/view":
+            elif url.path == "/view":
                 with hub.lock:
                     view = dict(hub.view, labels=hub.labels, styles=LABELS, major_styles=MAJOR_LABELS)
                     body = json.dumps(view, ensure_ascii=False).encode()

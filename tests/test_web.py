@@ -56,6 +56,7 @@ class WebPlayerTest(unittest.TestCase):
         hub.publish({"prompt": {"kind": "next"}})
         view = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/view"))
         self.assertEqual(view["prompt"]["kind"], "next")
+        self.assertEqual(json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/view?t=1"))["version"], view["version"])
 
         body = json.dumps({"version": view["version"], "text": "next"}).encode()
         urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/answer", data=body))
