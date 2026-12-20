@@ -10,6 +10,6 @@ play structure="pub-guide-freezeout" *args:
 stats *args:
     nix develop --command python -m analysis.leaks {{args}}
 
-# 성향별 프리플랍 레인지를 13×13 표로 봅니다. 예: just ranges 피쉬
+# 성향·유효스택별 프리플랍 레인지를 브라우저에서 13×13 표로 봅니다.
 ranges *args:
     nix develop --command python -m bots.ranges {{args}}

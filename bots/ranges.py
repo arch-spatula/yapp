@@ -1,4 +1,4 @@
-"""핸드 레인지: 표기 파싱, 13×13 표, 넓히기·좁히기.
+"""핸드 레인지: 표기 파싱, 13×13 배치, 넓히기·좁히기. 표는 just ranges로 브라우저에서 본다.
 
 표기는 포커 책·솔버와 같다. 페어는 'QQ', 수딧은 'AKs', 오프수딧은 'AKo', 둘 다는 'AK'.
 '22+'(22~AA), 'A2s+'(A2s~AKs), 'A5s-A2s'(A5s~A2s), 'QQ-88'처럼 묶어 쓸 수 있다.
@@ -114,37 +114,20 @@ def percent(hands) -> float:
     return 100 * sum(map(combos, hands)) / 1326
 
 
-def table(raise_hands, call_hands=frozenset(), color: bool = True) -> str:
-    """13×13 레인지 표. 레이즈는 빨강(R), 콜은 초록(C), 나머지는 폴드."""
-    lines = []
-    for row in GRID:
-        cells = []
-        for hand in row:
-            mark = "R" if hand in raise_hands else "C" if hand in call_hands else "."
-            if color:
-                code = {"R": "41;97", "C": "42;30", ".": "90"}[mark]
-                cells.append(f"\x1b[{code}m{hand:^5}\x1b[0m")
-            else:
-                cells.append(f"{hand:>4}{mark}")
-        lines.append(" ".join(cells))
-    return "\n".join(lines)
-
-
 if __name__ == "__main__":
-    from bots.styles import BASE_STYLES, TRAITS, combine, preflop_ranges
+    import threading
+    import webbrowser
 
-    parser = argparse.ArgumentParser(description="성향별 프리플랍 레인지를 13×13 표로 보여 줍니다.")
-    parser.add_argument("style", nargs="?", default="TAG", help="기본 성향 이름(예: TAG, 피쉬)")
-    parser.add_argument("traits", nargs="*", help="덧붙일 습관 이름(예: '에이스 매그넷')")
-    parser.add_argument("--no-color", action="store_true")
+    from simulations.web import Hub, serve
+
+    parser = argparse.ArgumentParser(description="성향·유효스택별 프리플랍 레인지를 브라우저에서 13×13 표로 봅니다.")
+    parser.add_argument("--port", type=int, default=8001)
     args = parser.parse_args()
-    base = next((s for s in BASE_STYLES if args.style in (s.name, s.label)), None)
-    traits = [next((t for t in TRAITS if name in (t.name, t.label)), None) for name in args.traits]
-    if base is None or None in traits:
-        parser.error("기본 성향: " + ", ".join(s.label for s in BASE_STYLES)
-                     + " / 습관: " + ", ".join(t.label for t in TRAITS))
-    style = combine(base, *traits)
-    for title, raise_hands, call_hands in preflop_ranges(style):
-        share = f"레이즈 {percent(raise_hands):.0f}%" + (f" · 콜 {percent(call_hands - raise_hands):.0f}%" if call_hands else "")
-        print(f"\n{style.label} · {title} ({share})")
-        print(table(raise_hands, call_hands, color=not args.no_color))
+    serve(Hub(), args.port)
+    url = f"http://127.0.0.1:{args.port}/ranges"
+    print(f"{url} 에서 레인지 표를 보세요. 끝내려면 Ctrl+C")
+    webbrowser.open(url)
+    try:
+        threading.Event().wait()
+    except KeyboardInterrupt:
+        pass

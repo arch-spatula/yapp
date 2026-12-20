@@ -4,9 +4,9 @@ import warnings
 
 from pokerkit import Card, NoLimitTexasHoldem
 
-from bots.ranges import GRID, HANDS, RANGES, combos, hand_class, parse, percent, scale, table
-from bots.styles import (BASE_STYLES, FISH, GLASS_CANNON, STATION, TAG, TRAITS, RANGE_SCALES, StyleBot, combine,
-                         preflop_spot, style_range)
+from bots.ranges import GRID, HANDS, RANGES, combos, hand_class, parse, percent, scale
+from bots.styles import (BASE_STYLES, FISH, GLASS_CANNON, PUSH, SHORT_STACKER, STATION, TAG, TRAITS, RANGE_SCALES,
+                         StyleBot, combine, preflop_ranges, preflop_spot, stack_depth, style_range)
 from simulations.hand import AUTOMATIONS, chip_divmod
 
 warnings.filterwarnings("ignore", "A card being dealt")
@@ -37,12 +37,6 @@ class NotationTest(unittest.TestCase):
         self.assertEqual(hand_class(Card.parse("AhKh")), "AKs")
         self.assertEqual(hand_class(Card.parse("KdAh")), "AKo")
         self.assertEqual(hand_class(Card.parse("7c7d")), "77")
-
-    def test_table(self):
-        text = table(parse("AA, AKs"), parse("AKo"), color=False).splitlines()
-        self.assertEqual(len(text), 13)
-        self.assertEqual(text[0].split()[:3], ["AAR", "AKsR", "AQs."])
-        self.assertEqual(text[1].split()[0], "AKoC")
 
     def test_scale(self):
         base = parse("TT+, AQs+, AKo")  # 30 + 8 + 12 = 50콤보
@@ -79,6 +73,26 @@ class RangeDataTest(unittest.TestCase):
                            percent(style_range(TAG, "vs_open.call", "BB")))
         self.assertEqual(style_range(TAG, "limp.call"), frozenset())  # TAG는 림프하지 않는다
         self.assertTrue(style_range(FISH, "limp.call"))
+
+
+class StackDepthTest(unittest.TestCase):
+    def test_depth_by_effective_stack(self):
+        for bb, depth in ((150, "deep"), (100, "deep"), (60, "mid"), (40, "mid"), (25, "short"), (13, "short"), (12, PUSH)):
+            self.assertEqual(stack_depth(TAG, bb), depth, bb)
+        self.assertEqual(stack_depth(combine(TAG, SHORT_STACKER), 20), PUSH)  # 숏스태커는 25BB부터 푸시폴드
+
+    def test_depth_scales_ranges(self):
+        def call(depth):
+            return style_range(TAG, "vs_open.call", "BB", depth=depth)
+        self.assertTrue(call("deep") > call("mid") > call("short"))  # 깊을수록 콜이 넓다
+        self.assertGreater(style_range(TAG, "vs_open.raise", "BTN", depth="short"),
+                           style_range(TAG, "vs_open.raise", "BTN", depth="mid"))  # 얕으면 3벳이 넓다
+        self.assertEqual(style_range(TAG, "short.push", depth="deep"), style_range(TAG, "short.push"))
+
+    def test_every_depth_has_ranges(self):
+        for depth in (*RANGES["depth"], PUSH):
+            rows = preflop_ranges(TAG, depth)
+            self.assertTrue(rows and all(r or c for _, r, c in rows), depth)
 
 
 def preflop(holes, actions=(), stacks=None):
@@ -149,6 +163,21 @@ class PreflopSpotTest(unittest.TestCase):
         self.assertEqual(preflop_spot(state), (1, 0, 0))
         StyleBot(TAG, random.Random(0)).act(state)
         self.assertEqual(last_action(state), CALL)
+
+    def test_big_stack_uses_effective_stack(self):
+        # 버튼(8번) TAG 100BB가 UTG의 10BB 올인을 받으면 T9s를 접는다(푸시폴드 콜 레인지).
+        # 같은 패로 깊은 스택의 600 오픈을 받으면 콜한다.
+        holes = ["8c3h", "7d2s", "4h4d"] + JUNK[3:] + ["Th9h"]
+        stacks = [20000] * 9
+        self.assertEqual(self.act(TAG, holes, ["r 600"] + ["f"] * 5, stacks)[0], CALL)
+        self.assertEqual(self.act(TAG, holes, ["r 2000"] + ["f"] * 5, [20000, 20000, 2000] + [20000] * 6)[0], FOLD)
+
+    def test_short_depth_opens_smaller(self):
+        action, state = self.act(TAG, JUNK + ["AsKd"], ["f"] * 6, stacks=[6000] * 9)  # 30BB
+        self.assertEqual(action, RAISE)
+        self.assertEqual(state.bets[8], 400)  # 2.2BB(440)를 칩 단위 100으로 내림
+        action, state = self.act(TAG, JUNK + ["AsKd"], ["f"] * 6)  # 100BB
+        self.assertEqual(state.bets[8], 600)
 
     def test_short_stack_pushes(self):
         action, state = self.act(TAG, JUNK + ["Ad7c"], ["f"] * 6, stacks=[20000] * 8 + [2000])

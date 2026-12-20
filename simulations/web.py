@@ -13,16 +13,19 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from pokerkit import ChipsPushing, Folding, HandHistory, HoleCardsShowingOrMucking, HoleDealing, State
 
-from bots.styles import LABELS, MAJOR_LABELS
+from bots.ranges import GRID, percent
+from bots.styles import BASE_STYLES, DEPTHS, LABELS, MAJOR_LABELS, PUSH, TRAITS, combine, depth_label, preflop_ranges
 from simulations.cash import run_cash
 from simulations.hand import CHIP_UNIT, record_path
 from simulations.human import HumanPlayer, blinds_text, dead_small_blind, position
 from simulations.tournament import load_structure, make_bots, run_tournament
 
 PAGE = Path(__file__).with_name("web.html")
+RANGES_PAGE = Path(__file__).with_name("ranges.html")
 
 
 class Hub:
@@ -133,10 +136,36 @@ class WebPlayer(HumanPlayer):
         }
 
 
+def range_view(query: str) -> dict:
+    """레인지 표 페이지에 줄 데이터. query는 'base=TAG&trait=TILTER&depth=mid' 꼴이다."""
+    params = parse_qs(query)
+    base = next((s for s in BASE_STYLES if s.name == params.get("base", ["TAG"])[0]), BASE_STYLES[0])
+    traits = [t for t in TRAITS if t.name in params.get("trait", [])]
+    style = combine(base, *traits)
+    depths = [*DEPTHS, PUSH]
+    depth = params.get("depth", ["mid"])[0]
+    depth = depth if depth in depths else "mid"
+    return {
+        "grid": GRID,
+        "bases": [{"name": s.name, "label": s.label} for s in BASE_STYLES],
+        "traits": [{"name": t.name, "label": t.label} for t in TRAITS],
+        "depths": [{"name": d, "label": depth_label(style, d)} for d in depths],
+        "base": base.name, "selected_traits": [t.name for t in traits], "depth": depth, "label": style.label,
+        "rows": [{"title": title, "raise": sorted(raise_hands), "call": sorted(call_hands - raise_hands),
+                  "raise_pct": round(percent(raise_hands)), "call_pct": round(percent(call_hands - raise_hands))}
+                 for title, raise_hands, call_hands in preflop_ranges(style, depth)],
+    }
+
+
 def serve(hub: Hub, port: int) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path == "/view":
+            url = urlsplit(self.path)
+            if url.path == "/ranges.json":
+                self._send(json.dumps(range_view(url.query), ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            elif url.path == "/ranges":
+                self._send(RANGES_PAGE.read_bytes(), "text/html; charset=utf-8")
+            elif self.path == "/view":
                 with hub.lock:
                     view = dict(hub.view, labels=hub.labels, styles=LABELS, major_styles=MAJOR_LABELS)
                     body = json.dumps(view, ensure_ascii=False).encode()

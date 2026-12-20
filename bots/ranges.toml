@@ -61,3 +61,30 @@ call = "22+, A2s+, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 75s+, 64s+, 54s, A9o+, KT
 [short]
 push = "22+, A2s+, K8s+, Q9s+, J9s+, T9s, A7o+, KTo+, QJo"
 call = "77+, ATs+, KQs, AJo+"
+
+# 유효스택 구간. 유효스택 = 내 스택과, 아직 폴드하지 않은 상대 중 가장 큰 스택 가운데 작은 쪽(BB 단위).
+# 미들(40~100BB)이 위 기준 레인지 그대로이고, 다른 구간은 성향 배율에 아래 배율을 곱한다(가정값).
+# open_bb는 오픈 레이즈 크기(BB). 성향의 push_bb 이하는 푸시폴드 구간이라 [short] 레인지만 쓴다.
+[depth.deep]  # 임플라이드 오즈가 커서 콜이 넓어지고, 3벳·4벳은 조금 좁아진다
+label = "딥 100BB+"
+min_bb = 100
+open = 1.0
+call = 1.25
+raise = 0.9
+open_bb = 3
+
+[depth.mid]
+label = "미들 40~100BB"
+min_bb = 40
+open = 1.0
+call = 1.0
+raise = 1.0
+open_bb = 3
+
+[depth.short]  # 스택이 얕아 플랫 콜보다 3벳이 낫고, 오픈은 작게 한다
+label = "숏 40BB 미만"
+min_bb = 0
+open = 0.9
+call = 0.6
+raise = 1.15
+open_bb = 2.2

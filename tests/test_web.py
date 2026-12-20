@@ -7,7 +7,7 @@ import urllib.request
 
 from simulations.hand import play_hand
 from simulations.tournament import make_bots
-from simulations.web import Hub, WebPlayer, serve
+from simulations.web import Hub, WebPlayer, range_view, serve
 
 
 def answer_until_done(hub, done, replies):
@@ -78,8 +78,31 @@ class WebPlayerTest(unittest.TestCase):
 
         page = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
         self.assertIn("<title>yapp 테이블</title>", page)
+        self.assertIn('href="/ranges"', page)
+        page = urllib.request.urlopen(f"http://127.0.0.1:{port}/ranges").read().decode()
+        self.assertIn("<title>yapp 레인지 표</title>", page)
+        data = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/ranges.json?base=FISH&trait=ACE_MAGNET&depth=deep"))
+        self.assertEqual((data["label"], data["depth"]), ("피쉬 + 에이스 매그넷", "deep"))
         server.shutdown()
         server.server_close()
+
+
+class RangeViewTest(unittest.TestCase):
+    def test_range_view(self):
+        data = range_view("")
+        self.assertEqual((data["base"], data["depth"], data["label"]), ("TAG", "mid", "TAG"))
+        self.assertEqual(len(data["grid"]), 13)
+        self.assertEqual([d["name"] for d in data["depths"]], ["deep", "mid", "short", "push"])
+        first = data["rows"][0]
+        self.assertTrue(first["title"].startswith("오픈 UTG"))
+        self.assertIn("AA", first["raise"])
+        self.assertFalse(set(first["raise"]) & set(first["call"]))  # 레이즈 핸드는 콜 칸에 다시 넣지 않는다
+
+    def test_push_depth_and_unknown_values(self):
+        data = range_view("base=NOPE&trait=NOPE&depth=push")
+        self.assertEqual((data["base"], data["selected_traits"]), ("TAG", []))
+        self.assertEqual(len(data["rows"]), 2)
+        self.assertEqual(range_view("depth=zzz")["depth"], "mid")
 
 
 if __name__ == "__main__":

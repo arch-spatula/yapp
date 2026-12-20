@@ -1,7 +1,7 @@
 """성향별 규칙 기반 봇. 기본 성향은 BASE_STYLES, 덧붙는 습관은 TRAITS에 있다.
 
 프리플랍은 상황(오픈, 림퍼, 오픈·3벳·4벳 대응, 스퀴즈, 숏스택)별 핸드 레인지로 판단한다.
-레인지는 bots/ranges.toml의 기준 레인지를 성향 배율로 넓히거나 좁힌 것이다.
+레인지는 bots/ranges.toml의 기준 레인지를 성향 배율과 유효스택 구간 배율로 넓히거나 좁힌 것이다.
 포스트플랍은 완성된 족보 등급과 드로우 아웃 수에, 받은 액션(C벳, 동크, 레이즈)별 대응을 더해 판단한다.
 """
 
@@ -278,9 +278,38 @@ RANGE_SCALES = {
 }
 
 
+DEPTHS = RANGES["depth"]  # 유효스택 구간(깊은 쪽부터)
+PUSH = "push"  # 성향의 push_bb 이하 푸시폴드 구간
+DEPTH_SCALES = {"open_scale": "open", "limp_scale": "open", "call_scale": "call", "raise_scale": "raise"}
+
+
+def effective_stack(state: State, player: int) -> int:
+    """내 스택과, 폴드하지 않은 상대 중 가장 큰 스택 가운데 작은 쪽(이번 스트리트에 낸 베팅 포함).
+
+    레이즈가 나왔으면 BB보다 많이 낸 상대(레이저와 그 콜러)만 본다. 10BB 올인을 받았을 때
+    뒤에 남은 깊은 블라인드 때문에 100BB 레인지로 콜하지 않게 한다.
+    """
+    def total(i):
+        return state.stacks[i] + state.bets[i]
+    others = [i for i in range(len(state.stacks)) if i != player and state.statuses[i]]
+    raised = [i for i in others if state.bets[i] > max(state.blinds_or_straddles)]
+    return min(total(player), max(total(i) for i in raised or others))
+
+
+def stack_depth(style: Style, effective_bb: float) -> str:
+    """유효스택(BB)이 속한 구간 이름: 'deep', 'mid', 'short', 'push'."""
+    if effective_bb <= style.push_bb:
+        return PUSH
+    return next(name for name, depth in DEPTHS.items() if effective_bb >= depth["min_bb"])
+
+
+def depth_label(style: Style, depth: str) -> str:
+    return f"푸시폴드 {style.push_bb}BB 이하" if depth == PUSH else DEPTHS[depth]["label"]
+
+
 @cache
-def style_range(style: Style, key: str, sub: str = "", bubble: bool = False) -> frozenset[str]:
-    """성향 배율을 적용한 레인지. key는 'open', 'vs_open.call' 같은 RANGE_SCALES의 키, sub는 포지션이다."""
+def style_range(style: Style, key: str, sub: str = "", bubble: bool = False, depth: str = "mid") -> frozenset[str]:
+    """성향·유효스택 배율을 적용한 레인지. key는 'open', 'vs_open.call' 같은 RANGE_SCALES의 키, sub는 포지션이다."""
     table, action = key.split(".") if "." in key else (key, "")
     data = RANGES[table]
     if sub:
@@ -288,22 +317,27 @@ def style_range(style: Style, key: str, sub: str = "", bubble: bool = False) -> 
     base = parse(data[action] if action else data)
     field, with_extra = RANGE_SCALES[key]
     factor = getattr(style, field) * (style.bubble_scale if bubble else 1)
+    if field in DEPTH_SCALES:
+        factor *= DEPTHS[depth][DEPTH_SCALES[field]]
     hands = scale(base, factor) if factor else frozenset()
     if with_extra and style.extra_range:
         hands |= parse(style.extra_range)
     return hands
 
 
-def preflop_ranges(style: Style) -> list[tuple[str, frozenset[str], frozenset[str]]]:
-    """just ranges에서 보여 줄 (제목, 레이즈, 콜) 목록."""
-    rows = [(f"오픈 {pos}", style_range(style, "open", pos), style_range(style, "limp.call") if pos != "BTN/SB" else frozenset())
-            for pos in ("UTG", "HJ", "CO", "BTN", "SB")]
+def preflop_ranges(style: Style, depth: str = "mid") -> list[tuple[str, frozenset[str], frozenset[str]]]:
+    """레인지 표 페이지에서 보여 줄 (제목, 레이즈, 콜) 목록."""
+    if depth == PUSH:
+        return [("아무도 레이즈하지 않았을 때 (레이즈=올인)", style_range(style, "short.push"), frozenset()),
+                ("레이즈를 받았을 때 (콜=올인·콜)", frozenset(), style_range(style, "short.call"))]
+    open_bb = DEPTHS[depth]["open_bb"]
+    rows = [(f"오픈 {pos} (레이즈={open_bb:g}BB)", style_range(style, "open", pos, depth=depth),
+             style_range(style, "limp.call", depth=depth)) for pos in ("UTG", "HJ", "CO", "BTN", "SB")]
     for group, title in (("early", "초반 포지션"), ("BTN", "버튼"), ("BB", "BB")):
-        rows.append((f"오픈을 받았을 때 · {title} (레이즈=3벳)",
-                     style_range(style, "vs_open.raise", group), style_range(style, "vs_open.call", group)))
-    rows.append(("3벳을 받았을 때 (레이즈=4벳)", style_range(style, "vs_3bet.raise"), style_range(style, "vs_3bet.call")))
-    rows.append((f"숏스택 {style.push_bb}BB 이하 (레이즈=올인, 콜=레이즈 받고 올인)",
-                 style_range(style, "short.push"), style_range(style, "short.call")))
+        rows.append((f"오픈을 받았을 때 · {title} (레이즈=3벳)", style_range(style, "vs_open.raise", group, depth=depth),
+                     style_range(style, "vs_open.call", group, depth=depth)))
+    rows.append(("3벳을 받았을 때 (레이즈=4벳)", style_range(style, "vs_3bet.raise", depth=depth),
+                 style_range(style, "vs_3bet.call", depth=depth)))
     return rows
 
 
@@ -398,7 +432,7 @@ class StyleBot:
             state.check_or_call()
 
     def _range(self, key: str, sub: str = "") -> frozenset[str]:
-        return style_range(self.playing, key, sub, self.on_bubble)
+        return style_range(self.playing, key, sub, self.on_bubble, self._depth)
 
     def _preflop(self, state: State) -> None:
         s = self.playing
@@ -409,6 +443,7 @@ class StyleBot:
         stack = state.stacks[player] + state.bets[player]
         top_bet = max(state.bets)
         raises, limpers, callers = preflop_spot(state)
+        self._depth = stack_depth(s, effective_stack(state, player) / bb)
 
         # 포지션: 헤즈업은 0번이 BB, 1번이 버튼·SB. 데드 SB면 0번이 BB다.
         dead_sb = dead_small_blind(state.blinds_or_straddles)
@@ -424,16 +459,16 @@ class StyleBot:
         def raise_by(amount):
             self._raise_to(state, amount)
 
-        if stack <= s.push_bb * bb:
+        if self._depth == PUSH:
             if hand in self._range("short.push" if raises == 0 else "short.call"):
                 raise_by(stack)
             else:
                 self._fold_or_check(state)
         elif raises == 0:
             if hand in self._range("limpers.raise") and (limpers or pos == "BB"):
-                raise_by((3 + limpers) * bb)  # 아이솔레이션
+                raise_by((DEPTHS[self._depth]["open_bb"] + limpers) * bb)  # 아이솔레이션
             elif not limpers and pos != "BB" and hand in self._range("open", pos):
-                raise_by(3 * bb)
+                raise_by(DEPTHS[self._depth]["open_bb"] * bb)
             elif hand in self._range("limp.call"):
                 state.check_or_call()
             else:

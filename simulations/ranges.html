@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>yapp 레인지 표</title>
+<style>
+  :root { --bg: #14181d; --panel: #1d232b; --text: #e8edf2; --muted: #93a1b0; --raise: #c0392b; --call: #2e8b57; --fold: #232a33; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, "Noto Sans KR", sans-serif; padding: 20px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .note { color: var(--muted); font-size: 13px; margin: 0 0 16px; }
+  .pick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+  .pick span { color: var(--muted); font-size: 13px; width: 72px; }
+  button { font: inherit; font-size: 13px; font-weight: 600; border: 0; border-radius: 8px; padding: 6px 10px; cursor: pointer; background: #33404d; color: var(--text); }
+  button.on { background: #2b6cb0; color: #fff; }
+  .legend { display: flex; gap: 14px; font-size: 13px; color: var(--muted); margin: 14px 0; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 4px; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 16px; }
+  .chart { background: var(--panel); border-radius: 12px; padding: 12px; }
+  .chart h2 { font-size: 14px; margin: 0 0 2px; }
+  .chart .share { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .grid { display: grid; grid-template-columns: repeat(13, 1fr); gap: 2px; }
+  .grid div { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; font-size: 11px; font-variant-numeric: tabular-nums; border-radius: 3px; background: var(--fold); color: #5d6b79; }
+  .grid div.raise { background: var(--raise); color: #fff; }
+  .grid div.call { background: var(--call); color: #fff; }
+</style>
+</head>
+<body>
+<h1 id="title">레인지 표</h1>
+<p class="note">대각선은 페어, 오른쪽 위는 수딧(s), 왼쪽 아래는 오프수딧(o). 기준 레인지와 배율은 솔버 결과가 아닌 가정값입니다(bots/ranges.toml).</p>
+<div class="pick" id="bases"><span>기본 성향</span></div>
+<div class="pick" id="traits"><span>습관</span></div>
+<div class="pick" id="depths"><span>유효스택</span></div>
+<div class="legend"><span><i style="background:var(--raise)"></i>레이즈</span><span><i style="background:var(--call)"></i>콜</span><span><i style="background:var(--fold)"></i>폴드</span></div>
+<div class="charts" id="charts"></div>
+<script>
+let pick = { base: "TAG", traits: [], depth: "mid" };
+
+function button(label, on, click) {
+  const b = document.createElement("button");
+  b.textContent = label;
+  if (on) b.className = "on";
+  b.onclick = click;
+  return b;
+}
+
+function row(id, items) {
+  const el = document.getElementById(id);
+  el.replaceChildren(el.firstElementChild, ...items);
+}
+
+async function load() {
+  const q = new URLSearchParams({ base: pick.base, depth: pick.depth });
+  pick.traits.forEach(t => q.append("trait", t));
+  const data = await (await fetch("/ranges.json?" + q)).json();
+  document.getElementById("title").textContent = `레인지 표 · ${data.label} · ${data.depths.find(d => d.name === data.depth).label}`;
+  row("bases", data.bases.map(s => button(s.label, s.name === data.base, () => { pick.base = s.name; load(); })));
+  row("traits", data.traits.map(t => button(t.label, data.selected_traits.includes(t.name), () => {
+    pick.traits = pick.traits.includes(t.name) ? pick.traits.filter(x => x !== t.name) : [...pick.traits, t.name];
+    load();
+  })));
+  row("depths", data.depths.map(d => button(d.label, d.name === data.depth, () => { pick.depth = d.name; load(); })));
+  document.getElementById("charts").replaceChildren(...data.rows.map(r => {
+    const chart = document.createElement("div");
+    chart.className = "chart";
+    const share = `레이즈 ${r.raise_pct}%` + (r.call_pct ? ` · 콜 ${r.call_pct}%` : "");
+    chart.innerHTML = `<h2></h2><div class="share">${share}</div><div class="grid"></div>`;
+    chart.querySelector("h2").textContent = r.title;
+    const raise = new Set(r.raise), call = new Set(r.call);
+    chart.querySelector(".grid").replaceChildren(...data.grid.flat().map(hand => {
+      const cell = document.createElement("div");
+      cell.textContent = hand;
+      cell.className = raise.has(hand) ? "raise" : call.has(hand) ? "call" : "";
+      return cell;
+    }));
+    return chart;
+  }));
+}
+
+load();
+</script>
+</body>
+</html>

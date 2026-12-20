@@ -62,6 +62,7 @@
   .editor input { width: 100%; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid #33404d; background: #1d232b; color: var(--text); margin-bottom: 8px; }
   .editor .row { display: flex; gap: 6px; }
   .hint { font-size: 12px; color: var(--muted); margin: 0 0 12px; }
+  .hint a { color: #9fd4ff; }
   .done { display: flex; gap: 32px; flex-basis: 100%; flex-wrap: wrap; }
   .done h3 { margin: 0 0 6px; font-size: 14px; color: var(--muted); }
   .reveal { border-collapse: collapse; font-size: 14px; }
@@ -78,7 +79,7 @@
   <div class="stage" id="stage"><div class="table"><div class="center"><div class="board" id="board"></div><div class="pot" id="pot"></div></div></div></div>
   <div class="controls" id="controls"></div>
 </main>
-<aside><div id="editor"></div><p class="hint">좌석을 누르면 관찰한 성향을 라벨로 붙일 수 있습니다.</p><h2>이번 판 진행</h2><ol id="log"></ol></aside>
+<aside><p class="hint"><a href="/ranges" target="_blank">레인지 표 ↗</a></p><div id="editor"></div><p class="hint">좌석을 누르면 관찰한 성향을 라벨로 붙일 수 있습니다.</p><h2>이번 판 진행</h2><ol id="log"></ol></aside>
 <script>
 const SUITS = { s: "♠", h: "♥", d: "♦", c: "♣" };
 let view = { version: -1 };
