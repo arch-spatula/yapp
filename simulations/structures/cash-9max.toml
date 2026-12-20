@@ -1,0 +1,7 @@
+name = "캐시 게임 9인"
+source = "https://holdemlens.com/pub-guide/ (20,000칩에 100/200이면 100BB)"
+# 스택이 BB보다 적어지면 바이인만큼 다시 산다.
+format = "cash"
+seats = 9
+blinds = [100, 200]
+buy_in = 20000
