@@ -107,7 +107,7 @@ def category(hole: list[str], board: list[str]) -> str:
 
 
 def concrete(hand: str, used: set[str]) -> list[str] | None:
-    pairs = combos_of(hand, used)
+    pairs = cards_of(hand, used)
     return random.choice(pairs) if pairs else None
 
 
@@ -132,7 +132,7 @@ def analyze(ranges: dict[str, dict[str, float]], slots: list[str], samples: int 
     rng_state = random.getstate()
     random.seed(seed)
     names = [n for n, r in ranges.items() if any(r.values())]
-    pools = {n: ([h for h in HANDS if ranges[n].get(h)], [ranges[n][h] for h in HANDS if ranges[n].get(h)]) for n in names}
+    pools = {n: ([h for h, w in ranges[n].items() if w], [w for w in ranges[n].values() if w]) for n in names}  # 클래스나 콤보 키
     wins = dict.fromkeys(names, 0.0)
     cats = {n: Counter() for n in names}
     done = 0
@@ -177,6 +177,28 @@ def analyze(ranges: dict[str, dict[str, float]], slots: list[str], samples: int 
             if total:
                 classes[hand] = {k: round(v / total, 2) for k, v in counts.items()}
     return {"players": players, "classes": classes, "samples": done}
+
+
+def is_combo(text: str) -> bool:
+    """'AhKh'처럼 무늬까지 정한 두 장."""
+    return (len(text) == 4 and text[0] in RANKS and text[2] in RANKS and text[1] in SUITS and text[3] in SUITS
+            and text[:2] != text[2:])
+
+
+def combo_class(text: str) -> str:
+    """'KhAh' → 'AKs', 'Td9c' → 'T9o', '7s7d' → '77'."""
+    a, b = sorted([text[:2], text[2:]], key=lambda c: RANKS.index(c[0]))
+    if a[0] == b[0]:
+        return a[0] + b[0]
+    return a[0] + b[0] + ("s" if a[1] == b[1] else "o")
+
+
+def cards_of(key: str, used: set[str]) -> list[list[str]]:
+    """레인지 키('AKs' 클래스나 'AhKh' 콤보)의 콤보들. used와 겹치는 콤보는 뺀다."""
+    if is_combo(key):
+        pair = [key[:2], key[2:]]
+        return [] if used & set(pair) else [pair]
+    return combos_of(key, used)
 
 
 def combos_of(hand: str, used: set[str]) -> list[list[str]]:

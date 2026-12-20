@@ -1,6 +1,6 @@
 import unittest
 
-from simulations.board import analyze, category, parse_board, texture
+from simulations.board import analyze, cards_of, category, combo_class, is_combo, parse_board, texture
 from simulations.range_table import range_view
 
 
@@ -49,3 +49,13 @@ class BoardTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ComboTest(unittest.TestCase):
+    def test_combo_helpers(self):
+        self.assertTrue(is_combo("AhKh"))
+        self.assertFalse(is_combo("AKs") or is_combo("AhAh") or is_combo("AxKh"))
+        self.assertEqual([combo_class(c) for c in ["KhAh", "Td9c", "7s7d"]], ["AKs", "T9o", "77"])
+        self.assertEqual(cards_of("AhKh", set()), [["Ah", "Kh"]])
+        self.assertEqual(cards_of("AhKh", {"Kh"}), [])
+        self.assertEqual(len(cards_of("AKs", {"Ah"})), 3)

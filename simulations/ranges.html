@@ -67,6 +67,8 @@
   .grid div { display: flex; align-items: center; justify-content: center; font-size: clamp(9px, 1.4vh, 15px); font-variant-numeric: tabular-nums; border-radius: 3px; background: var(--fold); color: #5d6b79; cursor: pointer; }
   .grid div.on { color: #fff; }
   .grid div.picked { outline: 3px solid var(--accent); outline-offset: -1px; z-index: 1; }
+  .groups button.redsuit { color: #ff8a80; }
+  .groups button:disabled { opacity: .35; cursor: not-allowed; }
   .groups { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
   .groups button { font-size: 11px; padding: 2px 6px; }
   /* 오른쪽 보드 칸: 칸마다 숫자와 무늬를 따로 고르고, 모르면 ? */
@@ -102,6 +104,7 @@
   <div class="share" id="share"></div>
   <div class="answer" id="answer"></div>
   <div class="groups" id="groups"></div>
+  <div class="groups" id="suits"></div>
   <div class="grid" id="grid"></div>
   <div class="legend" id="legend"></div>
 </main>
@@ -112,8 +115,9 @@
 // hands는 차트에서 고른 핸드들(정확히 기억나지 않으면 여러 개)이고, 고르면 그 차례 자리가 그 핸드를 들고 있다고 본다(holds).
 // 고르지 않은 자리는 모른다고 보고 모델 레인지를 쓴다. board는 보드 다섯 칸('As', 'A?', '??', 빈 칸은 "").
 // sizing은 레이즈 크기 방법(auto·live·mss·custom), custom은 커스텀 값(오픈 BB, 3벳 배수, 4벳 이후 배수)이다.
-let pick = { size: 9, start: 100, ante: "bb", early: 0, buyin: "freezeout", times: "", sizing: "auto", custom: { open: 2.5, three: 3.5, four: 2.3 },
-             line: [], post: [], view: "", hands: [], holds: {}, board: ["", "", "", "", ""], focus: "", stacks: {}, locks: {}, late: [] };
+let pick = { brand: "", game: "", level: "", entries: "", size: 9, start: 100, ante: "bb", early: 0, buyin: "freezeout", times: "", sizing: "auto", custom: { open: 2.5, three: 3.5, four: 2.3 },
+             line: [], post: [], view: "", hands: [], suits: [], holds: {}, board: ["", "", "", "", ""], focus: "", stacks: {}, locks: {}, late: [] };
+// suits는 핸드를 하나 골랐을 때 무늬까지 정한 콤보('AhKh', 여러 개면 그중 하나). 비우면 무늬를 모른다고 본다.
 // post는 프리플랍 뒤 액션(x 체크, b<합계> 벳·레이즈, c 콜, f 폴드, a 올인), view는 차트에 볼 벳 크기(옵션 토큰)다.
 let editing = null;  // 편집 중인 자리 이름
 let data = null;
@@ -159,7 +163,7 @@ function select(groups, value, change) {
 }
 
 async function load() {
-  const q = new URLSearchParams({ size: pick.size, start: pick.start, ante: pick.ante, early: pick.early, buyin: pick.buyin,
+  const q = new URLSearchParams({ brand: pick.brand, game: pick.game, entries: pick.entries, level: pick.level, size: pick.size, start: pick.start, ante: pick.ante, early: pick.early, buyin: pick.buyin,
                                   times: pick.times, sizing: pick.sizing, c_open: pick.custom.open, c_three: pick.custom.three,
                                   c_four: pick.custom.four, line: pick.line.join(","), post: pick.post.join(","), view: pick.view, board: pick.board.filter(Boolean).join(","), focus: pick.focus });
   pick.late.forEach(name => q.append("late", name));
@@ -171,8 +175,10 @@ async function load() {
   if (ticket !== requests) return;  // 더 나중 요청이 있으면 이 응답은 버린다
   data = fresh;
   // 서버가 맞지 않는 액션을 버리므로 서버가 남긴 줄로 맞춘다.
-  Object.assign(pick, { size: data.size, start: data.start, buyin: data.buyin, times: data.times, line: data.line, post: data.post || [], holds: data.holds });
-  pick.hands = [...(pick.holds[owner()] || [])];  // 차례인(또는 차트에 보이는) 자리가 들고 있다고 정한 핸드
+  Object.assign(pick, { size: data.size, start: data.start, buyin: data.buyin, times: data.times, brand: data.brand, game: data.game, entries: data.icm ? data.icm.entries : "", level: data.level || "", line: data.line, post: data.post || [], holds: data.holds });
+  const held = pick.holds[owner()] || [];  // 차례인(또는 차트에 보이는) 자리가 들고 있다고 정한 핸드·콤보
+  pick.suits = held.filter(isCombo);
+  pick.hands = [...new Set(held.map(h => isCombo(h) ? comboClass(h) : h))];
   render();
 }
 function reset(changes) {
@@ -191,12 +197,41 @@ function goPost(post) {  // 포스트플랍 트리에서 이동한다
 }
 
 function render() {
+  const brand = data.brands.find(b => b.name === data.brand);
+  const game = brand && brand.games.find(g => g.name === data.game);
+  let gameTitle = "";
+  if (game) {  // 마우스를 올리면 그 게임의 칩·엔트리·상금(포스터 문구)을 보인다
+    const lv = game.levels[data.level - 1];
+    gameTitle = [`${game.label}: 바인권 ${game.tickets}매(${game.won.toLocaleString()}원) · 레벨 ${game.minutes}분 · ${game.start_players}명부터 시작`,
+      `엔트리별 칩: ${game.chips.join(" / ")}` + (game.early ? ` · 얼리칩 ${game.early}` : ""),
+      ...(game.last_entry_level ? [`엔트리: 레벨 ${game.last_entry_level}까지(헤즈업이면 불가)`] : []),
+      `지금 레벨 ${lv.level}: ${lv.sb}/${lv.bb}` + (lv.ante ? ` 앤티 ${lv.ante}` : "") + (lv.break ? " · 끝나면 브레이크" : ""),
+      "상금:", ...game.prize].join("\n");
+  }
   document.getElementById("picks").replaceChildren(
     row("인원", data.sizes.map(s => button(s.label, s.name === data.size, () => reset({ size: s.name })))),
+    // 매장 게임: 고르면 레벨의 블라인드로 시작 스택(첫 엔트리 칩 ÷ BB)·얼리칩·앤티가 정해진다.
+    // 브랜드(매장) → 게임 → 레벨. 앞 칸을 골라야 다음 칸이 나온다.
+    row("게임", [select([["", [{ name: "", label: "직접 설정" }, ...data.brands.map(b => ({ name: b.name, label: b.label }))]]], data.brand,
+                       v => reset({ brand: v, game: "", level: "", entries: "" })),
+                ...(brand ? [select([["", [{ name: "", label: "게임 선택" }, ...brand.games.map(g => ({ name: g.name, label: g.label }))]]], data.game,
+                                    v => reset({ game: v, level: "", entries: "" }))] : [])]),
+    ...(game ? [Object.assign(row("레벨", [select([["", game.levels.map(l => ({ name: String(l.level),
+                  label: `Lv${l.level} ${l.sb}/${l.bb}` + (l.ante ? ` (${l.ante})` : "") +
+                         (game.last_entry_level && l.level === game.last_entry_level + 1 ? " · 레지 마감" : "") }))]],
+                  String(data.level), v => reset({ level: v })),
+      small(`${+data.start.toFixed(1)}BB · ${data.ante === "bb" ? "BB 앤티" : "앤티 없음"}` +
+            (game.last_entry_level && data.level > game.last_entry_level ? " · 레지 마감" : "") + " ⓘ")]), { title: gameTitle + "\n(괄호는 BB 앤티)" }),
+      // ICM: 총 엔트리로 상금이 정해지고, 테이블의 자리들이 남은 사람 전부라고 본다
+      Object.assign(row("ICM", [small("엔트리"), numberInput(data.icm.entries, "52px", v => reset({ entries: v })),
+        small(data.icm.payouts.map((p, i) => `${i + 1}등 ${+p.toFixed(2)}매`).join(" · ") +
+              (data.actor ? ` · ${data.actor} 지분 ${data.icm.shares[data.actor]}매` : ""))]),
+        { title: "상금은 바인권 매수(1매 = 1만 원, START 티켓 1장 = 1매). 이 테이블이 남은 사람 전부라고 보고, " +
+                 "판을 시작할 때 스택으로 자리별 상금 기댓값(ICM)을 냅니다. 올인을 하거나 받는 결정은 ICM으로 좁힙니다." })] : [
     row("시작 스택", data.starts.map(n => button(`${n}BB`, n === data.start, () => reset({ start: n })))),
     row("얼리칩", [numberInput(+data.early.toFixed(1), "80px", v => reset({ early: v })),
                  small(`BB ${data.early ? `(시작의 ${+(100 * data.early / data.start).toFixed(1)}%)` : "(0 = 없음)"}`)]),
-    row("앤티", data.antes.map(a => button(a.label, a.name === data.ante, () => { pick.ante = a.name; load(); }))),
+    row("앤티", data.antes.map(a => button(a.label, a.name === data.ante, () => { pick.ante = a.name; load(); })))]),
     // 레이즈 크기 방법. 자동은 유효스택 구간에 따라(오픈 2.5BB, 숏은 2BB) 정한다. 버튼에 마우스를 올리면 설명이 보인다.
     row("레이즈 크기", data.sizings.map(m => Object.assign(button(m.label, m.name === data.sizing, () => { pick.sizing = m.name; load(); }),
       { title: { auto: "오픈 2.5BB(숏 2BB) · 3벳 IP 3배·OOP 4배 · 4벳부터 2.2/2.5배",
@@ -228,7 +263,7 @@ function renderTree() {
   const line = document.getElementById("line");
   const chip = (h, back) => {
     const held = pick.holds[h.seat];
-    const b = button(`${h.seat} ${h.label}` + (held ? ` [${held.length === 1 ? held[0] : held.length + "개"}]` : ""), false, back);
+    const b = button(`${h.seat} ${h.label}` + (held ? ` [${held.length === 1 ? pretty(held[0]) : held.length + "개"}]` : ""), false, back);
     b.className = h.token === "f" ? "fold" : "rab".includes(h.token[0]) ? "raise" : "";
     return [Object.assign(document.createElement("span"), { className: "arrow", textContent: "›" }), b];
   };
@@ -321,8 +356,41 @@ function saveHold(reload) {
   // 고른 핸드를 그 자리가 들고 있다고 저장한다. 비우면 모른다고 본다. 트리 끝이면 보드 분석을 다시 받는다.
   const name = owner();
   if (!name) return;
-  if (pick.hands.length) pick.holds[name] = [...pick.hands]; else delete pick.holds[name];
+  // 무늬는 핸드를 하나만 골랐고 그 핸드의 콤보일 때만 쓴다.
+  pick.suits = pick.hands.length === 1 ? pick.suits.filter(c => comboClass(c) === pick.hands[0]) : [];
+  if (pick.hands.length) pick.holds[name] = pick.suits.length ? [...pick.suits] : [...pick.hands]; else delete pick.holds[name];
   if (reload && (!data.actor || data.street)) load(); else { renderTree(); renderTable(); }  // 트리 끝·포스트플랍은 서버가 다시 센다
+}
+// 무늬까지 정한 콤보('AhKh')
+const isCombo = h => h.length === 4;
+function comboClass(c) {  // 'KhAh' → 'AKs'
+  const [a, b] = [c.slice(0, 2), c.slice(2)].sort((x, y) => RANK.indexOf(x[0]) - RANK.indexOf(y[0]));
+  return a[0] === b[0] ? a[0] + b[0] : a[0] + b[0] + (a[1] === b[1] ? "s" : "o");
+}
+function classCombos(h) {  // 'AKs' → ['AsKs', 'AhKh', …]
+  const S = "shdc", out = [];
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    if (h.length === 2 ? j <= i : h[2] === "s" ? i !== j : i === j) continue;
+    out.push(h[0] + S[i] + h[1] + S[j]);
+  }
+  return out;
+}
+const pretty = h => isCombo(h) ? [h.slice(0, 2), h.slice(2)].map(c => (c[0] === "T" ? "10" : c[0]) + SUIT_MARKS[c[1]]).join("") : h;
+function renderSuits() {
+  // 핸드를 하나 고르면 무늬를 고를 수 있다(안 골라도 된다). 보드와 겹치는 콤보는 고를 수 없다.
+  const el = document.getElementById("suits");
+  if (pick.hands.length !== 1) { el.replaceChildren(); return; }
+  const board = new Set(pick.board.filter(c => c && !c.includes("?")));
+  el.replaceChildren(small("무늬:"), button("모름", !pick.suits.length, () => { pick.suits = []; renderChart(); saveHold(true); }),
+    ...classCombos(pick.hands[0]).map(c => {
+      const b = button(pretty(c), pick.suits.includes(c), () => {
+        pick.suits = pick.suits.includes(c) ? pick.suits.filter(x => x !== c) : [...pick.suits, c];
+        renderChart(); saveHold(true);
+      });
+      if (board.has(c.slice(0, 2)) || board.has(c.slice(2))) { b.disabled = true; b.title = "보드 카드와 겹칩니다"; }
+      if (/[hd]/.test(c[1] + c[3])) b.classList.add("redsuit");
+      return b;
+    }));
 }
 function renderChart() {
   const share = document.getElementById("share");
@@ -348,6 +416,7 @@ function renderChart() {
   document.getElementById("groups").replaceChildren(small("핸드 묶음:"), ...GROUPS.map(([label, test]) =>
     button(label, false, () => { pick.hands = data.grid.flat().filter(test); renderChart(); saveHold(true); })),
     button("지우기 (모름)", false, () => { pick.hands = []; renderChart(); saveHold(true); }));
+  renderSuits();
   const picked = new Set(pick.hands);
   document.getElementById("grid").replaceChildren(...data.grid.flat().map(hand => {
     const cell = document.createElement("div");
@@ -387,7 +456,12 @@ function renderAnswer() {
     return;
   }
   const total = pick.hands.reduce((n, h) => n + combos(h), 0);
-  const name = `${owner()}: ` + (pick.hands.length === 1 ? pick.hands[0] : `${pick.hands.length}개 핸드 중 하나 (${total}콤보)`);
+  const name = `${owner()}: ` + (pick.suits.length ? pick.suits.map(pretty).join(" 또는 ")
+    : pick.hands.length === 1 ? pick.hands[0] : `${pick.hands.length}개 핸드 중 하나 (${total}콤보)`);
+  // 보드가 있으면 들고 있는 핸드가 보드 위에서 무엇인지(무늬를 정했으면 그 무늬로 센 드로우 포함)
+  const cats = data.analysis && data.analysis.players[owner()] ? data.analysis.players[owner()].categories : null;
+  const onBoard = cats ? " · 보드 위: " + Object.entries(data.categories).filter(([k]) => cats[k] >= 1)
+    .map(([k, v]) => `${v} ${Math.round(cats[k])}%`).join(" · ") : "";
   if (data.actor) {
     // 고른 핸드들의 액션 빈도를 콤보 수로 가중 평균한다.
     let raise = 0, call = 0, bluff = 0;
@@ -407,11 +481,12 @@ function renderAnswer() {
     const sign = x => `${x > 0 ? "+" : ""}${x}`;
     el.textContent = `${name} → ${parts.length ? parts.join(" · ") : "이 줄의 레인지에 없음"}` +
       (post ? ` (${data.raise_label.split(" ")[0]} EV ${sign(post[0])} · ${data.call_label.split(" ")[0]} EV ${sign(post[1])}BB)`
-            : ev === undefined ? "" : ` (레이즈 EV ${sign(ev)}BB)`);
+            : ev === undefined ? "" : ` (레이즈 EV ${sign(ev)}BB)`) + (data.street ? onBoard : "");
     el.style.color = raise >= call && raise / total >= 0.5 ? "#ff7b6b" : call / total >= 0.5 ? "#5fd38d" : "var(--text)";
     return;
   }
-  // 트리 끝: 고른 핸드들이 이 보드에서 어떤 분류인지(보드를 다 알 때)
+  // 트리 끝: 고른 핸드들이 이 보드에서 어떤 분류인지. 들고 있다고 정했으면 그 핸드(무늬 포함)로 센 값을 쓴다.
+  if (cats && pick.holds[owner()]) { el.textContent = name + onBoard.replace(" · ", " → "); return; }
   const classes = data.analysis ? data.analysis.classes : {};
   if (!Object.keys(classes).length) { el.textContent = `${name}: 보드 칸을 모두 정확히 고르면 보드 위 분류가 보입니다.`; return; }
   const sum = {};
@@ -435,7 +510,7 @@ function renderTable() {
               Object.assign(document.createElement("span"), { className: "stack", textContent: `${+s.stack.toFixed(1)}BB` + (s.early ? " · 얼리" : "") }));
     if (s.read !== "UNKNOWN") el.append(Object.assign(document.createElement("span"), { className: "lock", textContent: s.label, title: s.label }));
     const held = pick.holds[s.name];
-    if (held) el.append(Object.assign(document.createElement("span"), { className: "held", textContent: held.length === 1 ? held[0] : `${held.length}개 핸드`, title: held.join(", ") }));
+    if (held) el.append(Object.assign(document.createElement("span"), { className: "held", textContent: held.length === 1 ? pretty(held[0]) : `${held.length}개 핸드`, title: held.map(pretty).join(", ") }));
     el.onclick = () => { editing = editing === s.name ? null : s.name; render(); };
     items.push(el);
     if (s.bet) {  // 이번 판에 낸 칩은 좌석 앞(테이블 안쪽)에 둔다

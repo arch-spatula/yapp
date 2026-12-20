@@ -112,6 +112,24 @@ class PostflopViewTest(unittest.TestCase):
         self.assertEqual(range_view(LINE + "&board=Js,8?,6s")["assumed"], ["Js", "8h", "6s"])  # 있는 무늬는 피한다
         self.assertEqual(range_view(LINE + "&board=J?,??,6?")["need"], [0, 1, 2])  # 숫자를 모르면 고르게 한다
 
+    def test_exact_suits_change_draws(self):
+        q = LINE + "&board=Ah,7h,2d&post=x&hold=CO:"
+        hearts = range_view(q + "KhQh")  # 무늬를 정하면 플러시 드로우가 보인다
+        spades = range_view(q + "KsQs")
+        self.assertEqual(hearts["analysis"]["players"]["CO"]["categories"]["draw"], 100)
+        self.assertEqual(spades["analysis"]["players"]["CO"]["categories"]["draw"], 0)
+        self.assertGreater(hearts["analysis"]["players"]["CO"]["equity"], spades["analysis"]["players"]["CO"]["equity"])
+        self.assertEqual(hearts["ranges"]["CO"], {"KQs": 0.25})  # 표에는 클래스(콤보 4개 중 1개)로 보인다
+        self.assertIn("KQs", hearts["strategy"])
+        unknown = range_view(q + "KQs")  # 무늬를 모르면 클래스 전체
+        self.assertAlmostEqual(unknown["analysis"]["players"]["CO"]["categories"]["draw"], 25, delta=3)  # 하트 1/4(표본)
+
+    def test_combo_on_board_is_dropped(self):
+        data = range_view(LINE + "&board=Ah,7h,2d&hold=CO:AhKh")  # 보드의 A♥와 겹치면 모른다고 본다
+        self.assertGreater(len(data["ranges"]["CO"]), 1)
+        data = range_view(LINE + "&board=J?,8?,6?&hold=BB:JsTs")  # 무늬를 채울 때 들고 있는 카드는 피한다
+        self.assertNotIn("Js", data["assumed"])
+
     def test_view_and_custom(self):
         data = range_view(FLOP + "&view=b6.5")
         self.assertEqual(data["view"], "b6.5")

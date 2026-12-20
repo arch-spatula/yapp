@@ -243,6 +243,46 @@ class RangeViewTest(unittest.TestCase):
         self.assertEqual(range_view("line=r7,r12")["line"], ["r7"])  # 3벳 12는 최소 레이즈(13) 미만이라 버린다
         self.assertEqual(range_view("line=r7,r13")["history"][1]["label"], "3벳 13")
 
+    def test_store_games(self):
+        data = range_view("brand=headsup&game=daily_satellite&level=6")  # 600/1200, BB 앤티 1200
+        self.assertEqual((data["game"], data["level"], data["ante"]), ("daily_satellite", 6, "bb"))
+        self.assertEqual(data["start"], 25.0)  # 30000칩 ÷ 1200
+        self.assertEqual(data["early"], 4.2)  # 얼리칩 5000 ÷ 1200
+        data = range_view("brand=headsup&game=daily&level=10")  # 7000/14000, 앤티 없음
+        self.assertEqual((data["start"], data["early"], data["ante"]), (1.4, 0.0, "none"))
+        self.assertEqual(range_view("brand=headsup&game=daily&level=99")["level"], 1)  # 없는 레벨은 1
+        self.assertEqual(range_view("brand=headsup&game=nope")["game"], "")
+        self.assertEqual(range_view("game=daily")["game"], "")  # 브랜드를 고르지 않으면 게임도 없다
+        brands = {b["name"]: b for b in range_view("")["brands"]}
+        self.assertEqual(brands["headsup"]["label"], "헤즈업")
+        games = {g["name"]: g for g in brands["headsup"]["games"]}
+        self.assertEqual(len(games["daily"]["levels"]), 16)
+        self.assertEqual(len(games["highroller_satellite"]["levels"]), 23)
+        self.assertEqual(games["highroller_satellite"]["won"], 50000)
+        self.assertEqual(list(games), ["daily", "double_daily", "daily_satellite", "highroller_satellite"])
+        self.assertEqual({k: g["early"] for k, g in games.items()},
+                         {"daily": 0, "double_daily": 5000, "daily_satellite": 5000, "highroller_satellite": 5000})
+        self.assertTrue(all(g["start_players"] == 4 for g in games.values()))
+        sat = games["daily_satellite"]["levels"]
+        self.assertTrue(all(l["ante"] == (l["bb"] if l["level"] >= 3 else 0) for l in sat))  # 레벨 3부터 BB 앤티
+
+    def test_icm(self):
+        from simulations.icm import icm
+        self.assertEqual(icm([10, 10, 10], [1, 1]), [2 / 3] * 3)
+        self.assertEqual(icm([30, 0], [5]), [5.0, 0.0])
+        self.assertAlmostEqual(sum(icm([50, 30, 20], [2, 6])), 8)
+        q = "brand=headsup&game=daily_satellite&level=11&size=6"
+        self.assertEqual(range_view(q + "&entries=14")["icm"]["payouts"], [1, 1])  # 14엔트리부터 티켓 2장
+        self.assertEqual(range_view(q)["icm"]["entries"], 6)  # 기본은 테이블 인원(4명 미만이면 시작 인원)
+        bubble = range_view(q + "&entries=14&line=f,f,a")  # 티켓 2장, 6명 남은 버블에서 올인을 받음
+        flat = range_view(q + "&entries=6&line=f,f,a")  # 티켓 1장이면 ICM = 칩 EV
+        self.assertLess(bubble["call_pct"], flat["call_pct"])
+        self.assertIn("ICM 콜 ×1.00", flat["notes"])
+        self.assertLess(range_view(q + "&entries=14")["raise_pct"], range_view(q + "&entries=6")["raise_pct"])
+        self.assertIsNone(range_view("size=6")["icm"])  # 매장 게임을 고르지 않으면 ICM 없음
+        daily = range_view("brand=headsup&game=double_daily&entries=20")["icm"]["payouts"]
+        self.assertEqual(daily, [3.6923, 3.6923])  # 데일리(1.8462매)의 2배를 1·2등이 하나씩
+
     def test_antes(self):
         self.assertGreater(weight(TO_BTN + "&ante=bb"), weight(TO_BTN + "&ante=none"))
         self.assertGreater(weight(CO_OPENS + "&ante=all", "call"), weight(CO_OPENS + "&ante=none", "call"))

@@ -17,7 +17,7 @@ from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from functools import lru_cache
 
-from simulations.board import DECK, HANDS, combos_of
+from simulations.board import DECK, cards_of, combo_class, is_combo
 
 STREETS = ["플랍", "턴", "리버"]
 BET_SIZES = [20, 25, 33, 50, 66, 75, 100, 120, 150]  # 팟 대비 %
@@ -108,9 +108,9 @@ def runouts(board: tuple[str, ...]) -> Runouts:
 
 
 def expand(rng: dict[str, float], board) -> list[tuple[str, tuple[str, str], float]]:
-    """레인지 → (클래스, 콤보, 비중) 목록. 보드 카드와 겹치는 콤보는 뺀다."""
+    """레인지 → (클래스, 콤보, 비중) 목록. 키는 클래스('AKs')나 무늬까지 정한 콤보('AhKh')다. 보드와 겹치는 콤보는 뺀다."""
     used = set(board)
-    return [(h, tuple(c), w) for h, w in rng.items() if w > 0 for c in combos_of(h, used)]
+    return [(combo_class(h) if is_combo(h) else h, tuple(c), w) for h, w in rng.items() if w > 0 for c in cards_of(h, used)]
 
 
 def versus(mine, theirs, R: Runouts) -> dict[str, float]:
