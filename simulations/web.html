@@ -80,8 +80,6 @@ const SUITS = { s: "♠", h: "♥", d: "♦", c: "♣" };
 let view = { version: -1 };
 let pending = false;
 let editing = null;  // 라벨을 편집 중인 플레이어 이름
-const QUICK_LABELS = ["TAG", "LAG", "콜링 스테이션", "닛"];
-const STYLE_NAMES = { TAG: "TAG", LAG: "LAG", STATION: "콜링 스테이션", NIT: "닛" };  // 실제 성향 → 빠른 라벨
 
 function card(code, small) {
   const el = document.createElement("div");
@@ -231,9 +229,9 @@ function revealTable() {
   table.innerHTML = "<tr><th>플레이어</th><th>내 라벨</th><th>실제 성향</th><th></th></tr>";
   rows.forEach(([name, style]) => {
     const label = labels[name] || "";
-    const actual = STYLE_NAMES[style] || style;
+    const actual = style;
     let mark = "", cls = "";
-    if (QUICK_LABELS.includes(label)) {
+    if ((view.styles || []).includes(label)) {
       judged++;
       if (label === actual) { hits++; mark = "맞힘"; cls = "hit"; } else { mark = "틀림"; cls = "miss"; }
     }
@@ -257,7 +255,7 @@ function renderEditor() {
   box.innerHTML = `<h3>${editing} 라벨</h3>`;
   const chips = document.createElement("div");
   chips.className = "chips";
-  QUICK_LABELS.forEach(label => {
+  (view.styles || []).forEach(label => {
     const b = document.createElement("button");
     b.textContent = label;
     b.onclick = () => saveLabel(editing, label);

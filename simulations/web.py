@@ -16,6 +16,7 @@ from pathlib import Path
 
 from pokerkit import ChipsPushing, Folding, HandHistory, HoleCardsShowingOrMucking, HoleDealing, State
 
+from bots.styles import STYLES
 from simulations.cash import run_cash
 from simulations.hand import CHIP_UNIT
 from simulations.human import HumanPlayer, position
@@ -139,7 +140,8 @@ def serve(hub: Hub, port: int) -> ThreadingHTTPServer:
         def do_GET(self):
             if self.path == "/view":
                 with hub.lock:
-                    body = json.dumps(dict(hub.view, labels=hub.labels), ensure_ascii=False).encode()
+                    view = dict(hub.view, labels=hub.labels, styles=[s.label for s in STYLES])
+                    body = json.dumps(view, ensure_ascii=False).encode()
                 self._send(body, "application/json; charset=utf-8")
             else:
                 self._send(PAGE.read_bytes(), "text/html; charset=utf-8")
@@ -198,7 +200,7 @@ if __name__ == "__main__":
         else:
             result = run_tournament(structure, bots, rng, record=hands)
             lines = [f"{place}위 {p}" for p, place in sorted(result.places.items(), key=lambda kv: kv[1])]
-        actual = {name: bot.style.name for name, bot in bots.items() if hasattr(bot, "style")}
+        actual = {name: bot.style.label for name, bot in bots.items() if hasattr(bot, "style")}
         hub.publish({"title": structure["name"], "prompt": {"kind": "done"}, "results": lines, "actual": actual})
 
     server = serve(hub, args.port)
@@ -218,7 +220,7 @@ if __name__ == "__main__":
         with path.open("wb") as fp:
             HandHistory.dump_all(hands, fp)
         # 내가 붙인 라벨과 실제 성향을 나란히 남겨 나중에 관찰이 맞았는지 비교한다.
-        actual = {name: bot.style.name for name, bot in bots.items() if hasattr(bot, "style")}
+        actual = {name: bot.style.label for name, bot in bots.items() if hasattr(bot, "style")}
         labels_path = path.with_suffix(".labels.json")
         labels_path.write_text(json.dumps({"labels": hub.labels, "actual": actual}, ensure_ascii=False, indent=2))
         print(f"\n{len(hands)}판 저장 → {path}\n라벨 저장 → {labels_path}")

@@ -14,20 +14,26 @@ from simulations.tournament import load_structure, make_bots
 def run_cash(structure: dict, bots: dict, hands: int, rng: random.Random, record: list | None = None):
     """판 수만큼 진행하고 선수별 손익을 돌려준다.
 
-    스택이 BB보다 적어지면 바이인만큼 다시 산다. 버튼은 매 판 한 칸씩 돈다.
+    스택이 BB보다 적어지면 바이인만큼 다시 산다. buy_in_amount(바이인)이 있는 플레이어는 그 금액만큼 산다. 버튼은 매 판 한 칸씩 돈다.
     record에 목록을 넘기면 판이 끝날 때마다 HandHistory를 덧붙인다(중단돼도 남는다).
     """
     sb, bb = structure["blinds"]
     buy_in = structure["buy_in"]
     seats = list(bots)
-    stacks = dict.fromkeys(seats, buy_in)
-    invested = dict.fromkeys(seats, buy_in)
+
+    def stake(player):
+        hook = getattr(bots[player], "buy_in_amount", None)
+        return hook(buy_in) if hook else buy_in
+
+    stacks = {p: stake(p) for p in seats}
+    invested = dict(stacks)
 
     for n in range(hands):
         for player in seats:
             if stacks[player] < bb:
-                stacks[player] += buy_in
-                invested[player] += buy_in
+                amount = stake(player)
+                stacks[player] += amount
+                invested[player] += amount
         b = n % len(seats)
         order = seats[b + 1:] + seats[:b + 1]
         state, hh = play_hand([bots[p] for p in order], [stacks[p] for p in order], sb, bb, 0, rng, order)

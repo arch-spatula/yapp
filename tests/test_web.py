@@ -67,6 +67,8 @@ class WebPlayerTest(unittest.TestCase):
         post("/label", {"name": "봇3", "label": "LAG"})
         view = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/view"))
         self.assertEqual(view["labels"], {"봇3": "LAG"})
+        self.assertEqual(view["styles"][:2], ["TAG", "LAG"])
+        self.assertIn("유리대포", view["styles"])
         post("/label", {"name": "봇3", "label": ""})
         view = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/view"))
         self.assertEqual(view["labels"], {})

@@ -1,8 +1,9 @@
 import random
 import unittest
+from collections import Counter
 from pathlib import Path
 
-from bots.styles import chen_score
+from bots.styles import STYLES, chen_score
 from pokerkit import Card
 from simulations.cash import run_cash
 from simulations.hand import CHIP_UNIT
@@ -29,15 +30,18 @@ class LoadStructureTest(unittest.TestCase):
 
 
 class MakeBotsTest(unittest.TestCase):
-    def test_names_hide_styles_and_styles_are_mixed(self):
+    def test_names_hide_styles(self):
         bots = make_bots(35, random.Random(0))  # 4테이블(36명)에서 나를 뺀 수
         self.assertEqual(len(set(bots)), 35)
-        self.assertFalse(any(style in name for name in bots for style in ("TAG", "LAG", "STATION", "NIT")))
-        bots = make_bots(8, random.Random(0))
-        styles = [bot.style.name for bot in bots.values()]
-        self.assertEqual(sorted(styles), sorted(["TAG", "LAG", "STATION", "NIT"] * 2))
-        other = [bot.style.name for bot in make_bots(8, random.Random(1)).values()]
-        self.assertNotEqual(styles, other, "이름 순서로 성향을 짐작할 수 없어야 한다")
+        words = [w for s in STYLES for w in (s.name, s.label)]
+        self.assertFalse(any(w in name for name in bots for w in words))
+
+    def test_styles_follow_field_weights(self):
+        counts = Counter(bot.style.name for seed in range(400) for bot in make_bots(9, random.Random(seed)).values())
+        total = sum(counts.values())
+        weights = {s.name: s.weight / sum(x.weight for x in STYLES) for s in STYLES}
+        for name, weight in weights.items():
+            self.assertAlmostEqual(counts[name] / total, weight, delta=0.02, msg=name)
 
 
 class LevelTest(unittest.TestCase):

@@ -18,13 +18,16 @@ from simulations.hand import CHIP_UNIT, play_hand
 from simulations.human import HumanPlayer
 
 MINUTES_PER_HAND = 2
+# 상금권(국내 펍이면 포인트·시드권) 비율. 펍마다 달라 출처가 없어 참가자 상위 20%로 가정한다.
+PAID_SHARE = 0.2
 
 # 봇 이름. 4테이블(36명)까지 겹치지 않게 넉넉히 둔다.
+# 성향이나 포커 은어로 읽힐 수 있는 동물(고래, 돌고래, 상어)은 넣지 않는다.
 ANIMALS = (
     "🐶강아지 🐱고양이 🐭생쥐 🐹햄스터 🐰토끼 🦊여우 🐻곰 🐼판다 🐨코알라 🐯호랑이 "
     "🦁사자 🐮소 🐷돼지 🐸개구리 🐵원숭이 🐔닭 🐧펭귄 🐦참새 🦆오리 🦅독수리 "
     "🦉부엉이 🦇박쥐 🐺늑대 🐗멧돼지 🐴말 🐝꿀벌 🐢거북 🐍뱀 🐙문어 🦀게 "
-    "🐬돌고래 🐳고래 🦈상어 🐊악어 🦒기린 🐘코끼리 🦛하마 🦓얼룩말 🦘캥거루 🦔고슴도치 "
+    "🐊악어 🦒기린 🐘코끼리 🦛하마 🦓얼룩말 🦘캥거루 🦔고슴도치 "
     "🦦수달 🦥나무늘보"
 ).split()
 
@@ -118,8 +121,13 @@ def run_tournament(structure: dict, bots: dict, rng: random.Random, record: list
     addon_done = False
     round_index = 0
 
+    paid = max(1, math.ceil(len(players) * PAID_SHARE))
     while len(alive) > 1:
         level, sb, bb, ante = level_at(structure, round_index)
+        on_bubble = paid < len(alive) <= paid + max(1, paid // 2)  # 상금권 바로 앞
+        for player in alive:
+            if hasattr(bots[player], "bubble"):
+                bots[player].bubble(on_bubble)
         if addon and not addon_done and level >= addon["at_level"]:
             for player in alive:
                 if not getattr(bots[player], "wants_addon", lambda: True)():
@@ -176,13 +184,12 @@ def run_tournament(structure: dict, bots: dict, rng: random.Random, record: list
 
 
 def make_bots(count: int, rng: random.Random) -> dict:
-    """성향 4종을 고르게 섞어 무작위로 배정한다.
+    """성향을 필드 빈도(Style.weight)대로 무작위로 뽑는다. 모든 성향이 매번 나오지는 않는다.
 
     이름은 동물 이모지와 이름('🦊여우' 등)을 무작위로 붙이고 성향은 드러내지 않는다.
-    성향은 플레이어가 관찰해서 붙인다. 실제 성향은 bot.style.name으로 알 수 있다.
+    성향은 플레이어가 관찰해서 붙인다. 실제 성향은 bot.style로 알 수 있다.
     """
-    styles = [STYLES[i % len(STYLES)] for i in range(count)]
-    rng.shuffle(styles)
+    styles = rng.choices(STYLES, weights=[s.weight for s in STYLES], k=count)
     names = rng.sample(ANIMALS, count)
     return {name: StyleBot(style, rng) for name, style in zip(names, styles)}
 
