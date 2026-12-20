@@ -35,6 +35,7 @@ class PlayerStats:
         self.calls = 0  # 포스트플랍 콜
         self.hands = 0
         self.net_bb = 0.0
+        self.bet_sizes = {1: [], 2: [], 3: []}  # 스트리트 → 첫 베팅 크기(베팅 직전 팟 대비 %)
 
     def count(self, stat: str, hit: bool) -> None:
         self.counts[stat][0] += 1
@@ -46,7 +47,9 @@ class PlayerStats:
 
     @property
     def af(self) -> float | None:
-        return self.aggressive / self.calls if self.calls else None
+        if not self.calls:
+            return float("inf") if self.aggressive else None  # 베팅은 했지만 콜이 한 번도 없다
+        return self.aggressive / self.calls
 
 
 def analyze_hand(hh: HandHistory, stats: dict) -> None:
@@ -58,7 +61,7 @@ def analyze_hand(hh: HandHistory, stats: dict) -> None:
     raises = 0  # 프리플랍 레이즈 수
     opener = aggressor = None  # 첫 레이즈한 사람, 마지막 레이즈한 사람(프리플랍)
     vpip, pfr, folded, saw_flop = set(), set(), set(), set()
-    flop_bet = cbet = False
+    flop_bet = turn_bet = cbet = False
     cbet_responded = set()
 
     for action in hh.actions:
@@ -91,6 +94,13 @@ def analyze_hand(hh: HandHistory, stats: dict) -> None:
                         if flop_bet:
                             cbet = False  # 레이즈가 나오면 그 뒤로는 C벳에 대한 응답이 아니다
                         flop_bet = True
+                if street == 2 and i == aggressor and not flop_bet and not turn_bet:
+                    stats[names[i]].count("딜레이드 C벳", kind == "cbr")
+                if kind == "cbr" and not to_call:  # 레이즈가 아닌 첫 베팅만 크기를 잰다
+                    size = 100 * int(action.split()[2]) / state.total_pot_amount
+                    stats[names[i]].bet_sizes[street].append(size)
+                if kind == "cbr" and street == 2:
+                    turn_bet = True
                 if kind == "cbr":
                     stats[names[i]].aggressive += 1
                 elif kind == "cc" and to_call:
@@ -143,7 +153,9 @@ def analyze(hands) -> dict[str, PlayerStats]:
 
 
 def fmt(value: float | None, digits=0) -> str:
-    return "-" if value is None else f"{value:.{digits}f}"
+    if value is None:
+        return "-"
+    return "∞" if value == float("inf") else f"{value:.{digits}f}"
 
 
 def report(stats: dict[str, PlayerStats], player: str) -> str:
@@ -171,6 +183,13 @@ def report(stats: dict[str, PlayerStats], player: str) -> str:
             verdict = ""
         lines.append(f"  {stat:10} {fmt(value):>5}% {opportunities:6}  {low:>3}~{high:<3}%    {verdict}")
     lines.append(f"  {'AF':10} {fmt(s.af, 1):>6} {s.calls:6}  {'2~4':10} (포스트플랍 베팅·레이즈 ÷ 콜)")
+    opportunities = s.counts["딜레이드 C벳"][0]
+    lines.append(f"  {'딜레이드 C벳':10} {fmt(s.pct('딜레이드 C벳')):>5}% {opportunities:6}  {'-':10} (플랍 체크 후 턴 베팅)")
+    sizes = []
+    for street, label in ((1, "플랍"), (2, "턴"), (3, "리버")):
+        bets = s.bet_sizes[street]
+        sizes.append(f"{label} {fmt(sum(bets) / len(bets) if bets else None)}% ({len(bets)})")
+    lines.append(f"  베팅 크기 (팟 대비 평균, 표본): " + " · ".join(sizes))
 
     lines += ["", "  포지션별 VPIP / PFR (표본)"]
     order = ["UTG", "UTG+1", "UTG+2", "LJ", "HJ", "CO", "BTN", "SB", "BB", "BTN/SB"]

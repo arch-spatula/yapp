@@ -77,5 +77,23 @@ class LeakStatsTest(unittest.TestCase):
         self.assertEqual(self.stats["D"].net_bb, (900 + 700) / 200)
 
 
+class BetSizeAndDelayedCbetTest(unittest.TestCase):
+    def test_bet_sizes(self):
+        stats = analyze([hand(a) for a in HANDS])
+        self.assertEqual(stats["B"].bet_sizes[1], [50.0])  # 2판: 팟 600에 300
+        self.assertAlmostEqual(stats["C"].bet_sizes[1][0], 600 / 1100 * 100)  # 3판: 팟 1,100에 C벳 600
+        self.assertEqual(stats["C"].counts["딜레이드 C벳"], [0, 0])  # 플랍에 이미 C벳했다
+
+    def test_delayed_cbet(self):
+        # C 오픈 500, B 콜 → 플랍 둘 다 체크 → 턴 B 체크, C 800 베팅, B 폴드
+        delayed = hand("'p3 cbr 500', 'p4 f', 'p1 f', 'p2 cc', 'd db KcQd9h', 'p2 cc', 'p3 cc', "
+                       "'d db 2s', 'p2 cc', 'p3 cbr 800', 'p2 f'")
+        stats = analyze([delayed])
+        self.assertEqual(stats["C"].counts["C벳"], [1, 0])
+        self.assertEqual(stats["C"].counts["딜레이드 C벳"], [1, 1])
+        self.assertAlmostEqual(stats["C"].bet_sizes[2][0], 800 / 1100 * 100)
+        self.assertEqual(stats["B"].counts["딜레이드 C벳"], [0, 0])
+
+
 if __name__ == "__main__":
     unittest.main()
