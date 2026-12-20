@@ -18,7 +18,7 @@ from pokerkit import ChipsPushing, Folding, HandHistory, HoleCardsShowingOrMucki
 
 from bots.styles import LABELS, MAJOR_LABELS
 from simulations.cash import run_cash
-from simulations.hand import CHIP_UNIT
+from simulations.hand import CHIP_UNIT, record_path
 from simulations.human import HumanPlayer, blinds_text, dead_small_blind, position
 from simulations.tournament import load_structure, make_bots, run_tournament
 
@@ -213,7 +213,7 @@ if __name__ == "__main__":
     except (KeyboardInterrupt, EOFError):
         pass
     finally:
-        path = Path("records") / f"{Path(args.structure).stem}-{args.seed}.phhs"
+        path = record_path(args.structure, args.seed)
         path.parent.mkdir(exist_ok=True)
         with path.open("wb") as fp:
             HandHistory.dump_all(hands, fp)

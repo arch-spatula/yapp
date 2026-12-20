@@ -3,6 +3,7 @@
 import random
 import sys
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 
 from pokerkit import Automation, HandHistory, NoLimitTexasHoldem
@@ -54,6 +55,12 @@ def play_hand(bots, stacks, sb, bb, bb_ante, rng, names=None, dead_sb=False):
             bots[state.actor_index].act(state)
     _notify(bots, "hand_over", state)
     return state, HandHistory.from_game_state(game, state, ante_trimming_status=False)
+
+
+def record_path(structure: str, seed: int) -> Path:
+    """기록 파일 경로. 같은 구조·시드로 다시 쳐도 덮어쓰지 않게 저장 시각을 붙인다."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return Path("records") / f"{Path(structure).stem}-{seed}-{stamp}.phhs"
 
 
 def _notify(bots, hook, *args):

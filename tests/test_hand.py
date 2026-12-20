@@ -5,7 +5,7 @@ import unittest
 from pokerkit import AntePosting, HandHistory
 
 from bots.random_bot import RandomBot
-from simulations.hand import CHIP_UNIT, chip_divmod, play_hand
+from simulations.hand import CHIP_UNIT, chip_divmod, play_hand, record_path
 
 
 def random_hand(seed, players=6, ante=0):
@@ -37,6 +37,11 @@ class PlayHandTest(unittest.TestCase):
             antes = [(op.player_index, op.amount) for op in final.operations if isinstance(op, AntePosting)]
             bb_index = 0 if players == 2 else 1  # 헤즈업은 버튼이 SB라 0번이 BB
             self.assertEqual(antes, [(bb_index, 200)])
+
+    def test_record_path_has_timestamp(self):
+        path = record_path("simulations/structures/turbo.toml", 3)
+        self.assertEqual(path.parent.name, "records")
+        self.assertRegex(path.name, r"^turbo-3-\d{8}-\d{6}\.phhs$")  # 같은 구조·시드로 다시 쳐도 덮어쓰지 않는다
 
     def test_dead_small_blind(self):
         # SB 자리가 비면 0번이 BB와 BB 앤티만 내고, 프리플랍은 1번부터, BB가 마지막에 행동한다.

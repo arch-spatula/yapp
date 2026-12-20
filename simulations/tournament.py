@@ -9,12 +9,11 @@ import math
 import random
 import tomllib
 from dataclasses import dataclass
-from pathlib import Path
 
 from pokerkit import HandHistory
 
 from bots.styles import StyleBot, random_style
-from simulations.hand import CHIP_UNIT, play_hand
+from simulations.hand import CHIP_UNIT, play_hand, record_path
 from simulations.human import HumanPlayer
 
 MINUTES_PER_HAND = 2
@@ -260,7 +259,7 @@ if __name__ == "__main__":
     try:
         result = run_tournament(structure, bots, rng, record=hands)
     finally:
-        path = Path("records") / f"{Path(args.structure).stem}-{args.seed}.phhs"
+        path = record_path(args.structure, args.seed)
         path.parent.mkdir(exist_ok=True)
         with path.open("wb") as fp:
             HandHistory.dump_all(hands, fp)
