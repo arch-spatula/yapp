@@ -6,7 +6,7 @@ from pokerkit import Card, NoLimitTexasHoldem
 
 from bots.ranges import GRID, HANDS, RANGES, combos, hand_class, parse, percent, scale
 from bots.styles import (BASE_STYLES, FISH, GLASS_CANNON, PUSH, SHORT_STACKER, STATION, TAG, TRAITS, RANGE_SCALES,
-                         StyleBot, combine, preflop_ranges, preflop_spot, stack_depth, style_range)
+                         StyleBot, combine, preflop_spot, stack_depth, style_range, vs_open_key)
 from simulations.hand import AUTOMATIONS, chip_divmod
 
 warnings.filterwarnings("ignore", "A card being dealt")
@@ -56,43 +56,61 @@ class RangeDataTest(unittest.TestCase):
         for style in every:
             for key in RANGE_SCALES:
                 table_name = key.split(".")[0]
-                subs = list(RANGES[table_name]) if table_name in ("open", "vs_open") else [""]
+                subs = {"open": list(RANGES["open"]), "squeeze": list(RANGES["squeeze"]),
+                        "vs_3bet": list(RANGES["vs_3bet"]),
+                        "vs_open": [f"{o}.{m}" for o, t in RANGES["vs_open"].items() for m in t]}.get(table_name, [""])
                 for sub in subs:
                     style_range(style, key, sub)
 
     def test_open_ranges_widen_toward_button(self):
-        order = ["UTG", "UTG+1", "UTG+2", "LJ", "HJ", "CO", "BTN"]
+        order = ["UTG", "UTG+1", "UTG+2", "UTG+3", "UTG+4", "LJ", "HJ", "CO", "BTN"]
         for tight, loose in zip(order, order[1:]):
             self.assertLessEqual(parse(RANGES["open"][tight]), parse(RANGES["open"][loose]), (tight, loose))
 
     def test_four_bet_is_inside_three_bet_response(self):
-        self.assertLessEqual(parse(RANGES["vs_4bet"]["raise"]), parse(RANGES["vs_3bet"]["raise"]))
+        for side in ("IP", "OOP"):
+            self.assertLessEqual(parse(RANGES["vs_4bet"]["raise"]), parse(RANGES["vs_3bet"][side]["raise"]), side)
+
+    def test_later_opens_are_defended_wider(self):
+        # 같은 자리라도 뒷자리 오픈일수록 3벳·콜이 넓다.
+        vs = RANGES["vs_open"]
+        for me, openers in (("BB", ["EP", "MP", "CO", "BTN", "SB"]), ("SB", ["EP", "MP", "CO", "BTN"]),
+                            ("IP", ["EP", "MP", "CO"])):
+            for tight, loose in zip(openers, openers[1:]):
+                for action in ("raise", "call"):
+                    tight_r, loose_r = (parse(vs[o][me]["raise"]) | parse(vs[o][me][action]) for o in (tight, loose))
+                    self.assertLessEqual(percent(tight_r), percent(loose_r), (me, tight, loose, action))
+        squeeze = [percent(parse(RANGES["squeeze"][g]["raise"])) for g in ("EP", "MP", "LATE")]
+        self.assertEqual(squeeze, sorted(squeeze))
+        self.assertLess(percent(parse(RANGES["vs_3bet"]["OOP"]["call"])), percent(parse(RANGES["vs_3bet"]["IP"]["call"])))
+
+    def test_vs_open_key(self):
+        self.assertEqual(vs_open_key("UTG", "BB"), "EP.BB")
+        self.assertEqual(vs_open_key("HJ", "BTN"), "MP.IP")
+        self.assertEqual(vs_open_key("BTN", "SB"), "BTN.SB")
+        self.assertEqual(vs_open_key("BTN/SB", "BB"), "SB.BB")  # 헤즈업
+        self.assertEqual(vs_open_key("SB", "CO"), "SB.BB")  # SB 앞의 림퍼는 가까운 표로 대신한다
 
     def test_styles_scale_ranges(self):
-        self.assertGreater(percent(style_range(STATION, "vs_open.call", "BB")),
-                           percent(style_range(TAG, "vs_open.call", "BB")))
+        self.assertGreater(percent(style_range(STATION, "vs_open.call", "CO.BB")),
+                           percent(style_range(TAG, "vs_open.call", "CO.BB")))
         self.assertEqual(style_range(TAG, "limp.call"), frozenset())  # TAG는 림프하지 않는다
         self.assertTrue(style_range(FISH, "limp.call"))
 
 
 class StackDepthTest(unittest.TestCase):
     def test_depth_by_effective_stack(self):
-        for bb, depth in ((150, "deep"), (100, "deep"), (60, "mid"), (40, "mid"), (25, "short"), (13, "short"), (12, PUSH)):
+        for bb, depth in ((800, "very_deep"), (500, "very_deep"), (200, "very_deep"), (150, "deep"), (100, "deep"), (60, "mid"), (40, "mid"), (25, "short"), (13, "short"), (12, PUSH)):
             self.assertEqual(stack_depth(TAG, bb), depth, bb)
         self.assertEqual(stack_depth(combine(TAG, SHORT_STACKER), 20), PUSH)  # 숏스태커는 25BB부터 푸시폴드
 
     def test_depth_scales_ranges(self):
         def call(depth):
-            return style_range(TAG, "vs_open.call", "BB", depth=depth)
-        self.assertTrue(call("deep") > call("mid") > call("short"))  # 깊을수록 콜이 넓다
-        self.assertGreater(style_range(TAG, "vs_open.raise", "BTN", depth="short"),
-                           style_range(TAG, "vs_open.raise", "BTN", depth="mid"))  # 얕으면 3벳이 넓다
+            return style_range(TAG, "vs_open.call", "CO.BB", depth=depth)
+        self.assertTrue(call("very_deep") > call("deep") > call("mid") > call("short"))  # 깊을수록 콜이 넓다
+        self.assertGreater(style_range(TAG, "vs_open.raise", "CO.IP", depth="short"),
+                           style_range(TAG, "vs_open.raise", "CO.IP", depth="mid"))  # 얕으면 3벳이 넓다
         self.assertEqual(style_range(TAG, "short.push", depth="deep"), style_range(TAG, "short.push"))
-
-    def test_every_depth_has_ranges(self):
-        for depth in (*RANGES["depth"], PUSH):
-            rows = preflop_ranges(TAG, depth)
-            self.assertTrue(rows and all(r or c for _, r, c in rows), depth)
 
 
 def preflop(holes, actions=(), stacks=None):
@@ -137,6 +155,13 @@ class PreflopSpotTest(unittest.TestCase):
         self.assertEqual(self.act(TAG, JUNK[:2] + ["5s5d"] + JUNK[2:])[0], FOLD)
         self.assertEqual(self.act(TAG, JUNK + ["5s5d"], ["f"] * 6)[0], RAISE)
 
+    def test_utg_tightens_with_more_players(self):
+        # 66은 9인 UTG에서는 열지만, 뒤에 두 명이 더 있는 11인 UTG에서는 접는다.
+        self.assertEqual(self.act(TAG, JUNK[:2] + ["6s6d"] + JUNK[2:])[0], RAISE)
+        eleven = JUNK[:2] + ["6s6d"] + JUNK[2:] + ["Kc5h", "Qd6c"]
+        self.assertEqual(self.act(TAG, eleven)[0], FOLD)
+        self.assertEqual(self.act(TAG, ["Kc5h", "Qd6c", "7s7d"] + JUNK)[0], RAISE)  # 77은 11인 UTG에서도 연다
+
     def test_tag_versus_open(self):
         # UTG 오픈 600을 받은 BB(1번, 마지막): QQ는 3벳, 76s는 콜, 72o는 폴드
         for hole, expected in (("QsQd", RAISE), ("7h6h", CALL), ("7d2s", FOLD)):
@@ -144,6 +169,36 @@ class PreflopSpotTest(unittest.TestCase):
                             ["r 600"] + ["f"] * 7)
             StyleBot(TAG, random.Random(0)).act(state)
             self.assertEqual(last_action(state), expected, hole)
+
+    def test_defends_wider_against_late_open(self):
+        # BB(1번) TAG가 A9o를 들었다. UTG 오픈에는 접고 버튼 오픈에는 콜한다.
+        holes = ["8c3h", "Ad9c", "5c5d", "Ks4c", "Qh3s", "Jd2c", "Tc4d", "9h2d", "8s4h"]
+        self.assertEqual(self.act(TAG, holes, ["r 600"] + ["f"] * 7)[0], FOLD)
+        self.assertEqual(self.act(TAG, holes, ["f"] * 6 + ["r 600", "f"])[0], CALL)
+
+    def test_three_bets_wider_against_late_open(self):
+        # SB(0번) TAG가 99를 들었다. UTG 오픈에는 콜, 버튼 오픈에는 3벳한다.
+        holes = ["9s9d", "8c3h", "5c5d", "Ks4c", "Qh3s", "Jd2c", "Tc4d", "9h2d", "8s4h"]
+        self.assertEqual(self.act(TAG, holes, ["r 600"] + ["f"] * 6)[0], CALL)
+        self.assertEqual(self.act(TAG, holes, ["f"] * 6 + ["r 600"])[0], RAISE)
+
+    def test_calls_three_bet_tighter_out_of_position(self):
+        # 88로 오픈했다가 3벳을 받았다. 뒤(BB)의 3벳이면 포지션이 있어 콜하고, 앞(... BTN 오픈 후 SB가 아니라)
+        # UTG 오픈 뒤 버튼이 3벳하면 UTG는 포지션이 없어 접는다.
+        ip = preflop(["8c3h", "7d2s", "8s8d"], ["r 600", "f", "r 1800"])  # 버튼(2번) 오픈, BB(1번) 3벳 → IP
+        StyleBot(TAG, random.Random(0)).act(ip)
+        self.assertEqual(last_action(ip), CALL)
+        oop = preflop(["8c3h", "7d2s", "8s8d", "Ks4c", "Qh3s", "Jd2c"], ["r 600", "f", "f", "r 1800", "f", "f"])
+        StyleBot(TAG, random.Random(0)).act(oop)  # UTG(2번) 오픈, 버튼(5번) 3벳 → OOP
+        self.assertEqual(last_action(oop), FOLD)
+
+    def test_squeeze_narrows_with_more_callers(self):
+        # CO 오픈을 받은 BB(1번) TAG의 A4s(50BB, 미들 구간). 버튼 한 명만 콜했으면 스퀴즈하고,
+        # 버튼과 SB가 둘 다 콜했으면 스퀴즈 레인지에서 빠져 콜만 한다.
+        holes = [JUNK[0], "As4s"] + JUNK[1:]
+        stacks = [10000] * 9
+        self.assertEqual(self.act(TAG, holes, ["f"] * 5 + ["r 600", "c", "f"], stacks)[0], RAISE)
+        self.assertEqual(self.act(TAG, holes, ["f"] * 5 + ["r 600", "c", "c"], stacks)[0], CALL)
 
     def test_glass_cannon_folds_to_three_bet(self):
         # 버튼(2번)이 오픈한 뒤 3벳을 받으면 TAG는 AJs를 콜하고 유리대포는 접는다.
@@ -173,11 +228,11 @@ class PreflopSpotTest(unittest.TestCase):
         self.assertEqual(self.act(TAG, holes, ["r 2000"] + ["f"] * 5, [20000, 20000, 2000] + [20000] * 6)[0], FOLD)
 
     def test_short_all_in_under_raise_keeps_deep_depth(self):
-        # UTG(2번)가 1.5BB로 짧게 올인했다(풀 레이즈 아님). UTG+1 TAG 100BB는 AQs로 3BB 오픈하듯 올리고 전 스택을 밀지 않는다.
+        # UTG(2번)가 1.5BB로 짧게 올인했다(풀 레이즈 아님). UTG+1 TAG 100BB는 AQs로 평소처럼 오픈하고 전 스택을 밀지 않는다.
         holes = ["8c3h", "7d2s", "4h4d", "AsQs"] + JUNK[3:]
         action, state = self.act(TAG, holes, ["r 300"], [20000, 20000, 300] + [20000] * 6)
         self.assertEqual(action, RAISE)
-        self.assertEqual(state.bets[3], 600)
+        self.assertEqual(state.bets[3], 500)  # 2.5BB 오픈
 
     def test_deep_bot_calls_short_shove(self):
         # UTG가 10BB 올인했다. UTG+1 TAG 100BB는 77로 콜만 하고 다시 올인하지 않는다.
@@ -189,14 +244,25 @@ class PreflopSpotTest(unittest.TestCase):
     def test_short_depth_opens_smaller(self):
         action, state = self.act(TAG, JUNK + ["AsKd"], ["f"] * 6, stacks=[6000] * 9)  # 30BB
         self.assertEqual(action, RAISE)
-        self.assertEqual(state.bets[8], 400)  # 2.2BB(440)를 칩 단위 100으로 내림
+        self.assertEqual(state.bets[8], 400)  # 숏 구간은 2BB
         action, state = self.act(TAG, JUNK + ["AsKd"], ["f"] * 6)  # 100BB
-        self.assertEqual(state.bets[8], 600)
+        self.assertEqual(state.bets[8], 500)  # 라이브 필드처럼 2.5BB
 
     def test_short_stack_pushes(self):
         action, state = self.act(TAG, JUNK + ["Ad7c"], ["f"] * 6, stacks=[20000] * 8 + [2000])
         self.assertEqual(action, RAISE)
         self.assertEqual(state.stacks[8], 0)
+
+
+class EquityTableTest(unittest.TestCase):
+    def test_known_matchups(self):
+        from simulations.equity import equity
+        # 잘 알려진 프리플랍 올인 에퀴티(2000판 몬테카를로라 약 ±1%, 3배 여유를 둔다)
+        self.assertAlmostEqual(equity("AA", "KK"), 0.82, delta=0.035)
+        self.assertAlmostEqual(equity("AKo", "QQ"), 0.43, delta=0.035)
+        self.assertAlmostEqual(equity("A5s", "KK"), 0.32, delta=0.035)
+        self.assertAlmostEqual(equity("22", "AKo"), 0.52, delta=0.035)
+        self.assertAlmostEqual(equity("QQ", "AKo") + equity("AKo", "QQ"), 1.0, places=3)
 
 
 if __name__ == "__main__":

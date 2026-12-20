@@ -195,7 +195,7 @@ def report(stats: dict[str, PlayerStats], player: str) -> str:
     lines.append(f"  베팅 크기 (팟 대비 평균, 표본): " + " · ".join(sizes))
 
     lines += ["", "  포지션별 VPIP / PFR (표본)"]
-    order = ["UTG", "UTG+1", "UTG+2", "LJ", "HJ", "CO", "BTN", "SB", "BB", "BTN/SB"]
+    order = ["UTG", "UTG+1", "UTG+2", "UTG+3", "UTG+4", "LJ", "HJ", "CO", "BTN", "SB", "BB", "BTN/SB"]
     for pos in order:
         if s.counts[f"VPIP@{pos}"][0]:
             lines.append(

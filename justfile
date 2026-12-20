@@ -10,6 +10,6 @@ play structure="pub-guide-freezeout" *args:
 stats *args:
     nix develop --command python -m analysis.leaks {{args}}
 
-# 성향·유효스택별 프리플랍 레인지를 브라우저에서 13×13 표로 봅니다.
+# 액션 트리(프리플랍~리버)에서 차례인 자리의 레인지·추천(상대 읽음·스택·보드 반영)을 브라우저에서 봅니다.
 ranges *args:
     nix develop --command python -m bots.ranges {{args}}

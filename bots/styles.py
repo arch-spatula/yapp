@@ -19,10 +19,12 @@ from simulations.human import dead_small_blind
 
 LABEL_ORDER = list(Label)  # HIGH_CARD(0) ... STRAIGHT_FLUSH(8)
 RANK_ORDER = "23456789TJQKA"
-# 오픈 레인지 키. 버튼까지 남은 거리로 고른다(0=버튼). 6인 UTG는 9인 LJ와 같다.
-SEATS_FROM_BUTTON = ["BTN", "CO", "HJ", "LJ", "UTG+2", "UTG+1", "UTG"]
-VS_OPEN_GROUP = {"BTN": "BTN", "CO": "middle", "HJ": "middle", "LJ": "early", "UTG+2": "early",
-                 "UTG+1": "early", "UTG": "early", "SB": "SB", "BB": "BB"}
+# 오픈 레인지 키(11인 자리 이름). 버튼까지 남은 거리로 고른다(0=버튼). 9인 UTG는 11인 UTG+2와 같다.
+SEATS_FROM_BUTTON = ["BTN", "CO", "HJ", "LJ", "UTG+4", "UTG+3", "UTG+2", "UTG+1", "UTG"]
+# 오픈한 자리 묶음(ranges.toml의 vs_open 키). BB의 레이즈는 림퍼 상대 아이솔레이션뿐이라 중반 오픈처럼 본다.
+OPENER_GROUP = {"UTG": "EP", "UTG+1": "EP", "UTG+2": "EP", "UTG+3": "EP", "UTG+4": "EP", "LJ": "MP", "HJ": "MP", "CO": "CO", "BTN": "BTN",
+                "SB": "SB", "BTN/SB": "SB", "BB": "MP"}
+SQUEEZE_PER_CALLER = 0.85  # 스퀴즈할 때 콜러가 한 명 늘 때마다 레인지를 이만큼 좁힌다(가정값)
 
 
 def chen_score(cards) -> int:
@@ -173,7 +175,7 @@ TIGHT_PASSIVE = Style("TIGHT_PASSIVE", "타이트 패시브", 14, bet_strength=2
                       raise_scale=0.3, limp_scale=0.5, push_scale=0.7, cbet=0.2, vs_raise=3)
 # 오픈과 C벳은 공격적이지만 반격(3벳, 레이즈)을 받으면 강한 패가 아니면 접는다.
 GLASS_CANNON = Style("GLASS_CANNON", "유리대포", 8, bet_strength=1, call_strength=2, bluff=0.5, call_down=0.0,
-                     semi_bluff=0.6, open_scale=1.6, call_scale=0.2, raise_scale=0.5, push_scale=0.8,
+                     semi_bluff=0.6, open_scale=1.6, call_scale=0.1, raise_scale=0.5, push_scale=0.8,
                      cbet=0.85, vs_raise=4)
 # 림프와 콜이 많고 약한 패로도 따라가지만 끝까지 가지는 않는 약한 레크리에이션 플레이어.
 FISH = Style("FISH", "피쉬", 22, bet_strength=1, call_strength=1, bluff=0.1, call_down=0.3, bet_size=0.5,
@@ -314,8 +316,8 @@ def style_range(style: Style, key: str, sub: str = "", bubble: bool = False, dep
     """성향·유효스택 배율을 적용한 레인지. key는 'open', 'vs_open.call' 같은 RANGE_SCALES의 키, sub는 포지션이다."""
     table, action = key.split(".") if "." in key else (key, "")
     data = RANGES[table]
-    if sub:
-        data = data[sub]
+    for part in sub.split(".") if sub else ():  # 'EP.BB'처럼 점으로 여러 단계를 고른다
+        data = data[part]
     base = parse(data[action] if action else data)
     field, with_extra = RANGE_SCALES[key]
     factor = getattr(style, field) * (style.bubble_scale if bubble else 1)
@@ -327,20 +329,28 @@ def style_range(style: Style, key: str, sub: str = "", bubble: bool = False, dep
     return hands
 
 
-def preflop_ranges(style: Style, depth: str = "mid") -> list[tuple[str, frozenset[str], frozenset[str]]]:
-    """레인지 표 페이지에서 보여 줄 (제목, 레이즈, 콜) 목록."""
-    if depth == PUSH:
-        return [("아무도 레이즈하지 않았을 때 (레이즈=올인)", style_range(style, "short.push"), frozenset()),
-                ("레이즈를 받았을 때 (콜=올인·콜)", frozenset(), style_range(style, "short.call"))]
-    open_bb = DEPTHS[depth]["open_bb"]
-    rows = [(f"오픈 {pos} (레이즈={open_bb:g}BB)", style_range(style, "open", pos, depth=depth),
-             style_range(style, "limp.call", depth=depth)) for pos in ("UTG", "HJ", "CO", "BTN", "SB")]
-    for group, title in (("early", "초반 포지션"), ("BTN", "버튼"), ("BB", "BB")):
-        rows.append((f"오픈을 받았을 때 · {title} (레이즈=3벳)", style_range(style, "vs_open.raise", group, depth=depth),
-                     style_range(style, "vs_open.call", group, depth=depth)))
-    rows.append(("3벳을 받았을 때 (레이즈=4벳)", style_range(style, "vs_3bet.raise", depth=depth),
-                 style_range(style, "vs_3bet.call", depth=depth)))
-    return rows
+def seat_position(state: State, index: int) -> str:
+    """index번 플레이어의 레인지 자리 이름(SEATS_FROM_BUTTON 키, SB, BB, BTN/SB).
+
+    헤즈업은 0번이 BB, 1번이 버튼·SB이고, 데드 SB면 0번이 BB다. 화면에 보이는 이름은 simulations.human.position이다.
+    """
+    count = len(state.stacks)
+    dead_sb = dead_small_blind(state.blinds_or_straddles)
+    if count == 2:
+        return ("BB", "BTN/SB")[index]
+    if index == 0 and not dead_sb:
+        return "SB"
+    if index == (0 if dead_sb else 1):
+        return "BB"
+    return SEATS_FROM_BUTTON[min(count - 1 - index, len(SEATS_FROM_BUTTON) - 1)]
+
+
+def vs_open_key(opener_pos: str, my_pos: str) -> str:
+    """오픈을 받았을 때 쓸 vs_open 키('EP.BB' 꼴). 블라인드가 아니면 오픈한 사람 뒤의 콜드콜(IP)로 본다."""
+    opener = OPENER_GROUP[opener_pos]
+    me = my_pos if my_pos in ("SB", "BB") else "IP"
+    table = RANGES["vs_open"][opener]
+    return f"{opener}.{me if me in table else next(iter(table))}"  # 오픈한 사람 앞의 림퍼 등은 가까운 표로 대신한다
 
 
 def preflop_spot(state: State) -> tuple[int, int, int]:
@@ -351,9 +361,10 @@ def preflop_spot(state: State) -> tuple[int, int, int]:
     return _preflop_actions(state)[:3]
 
 
-def _preflop_actions(state: State) -> tuple[int, int, int, int]:
-    """preflop_spot의 세 값과 마지막 풀 레이즈 금액(없으면 0)."""
+def _preflop_actions(state: State) -> tuple[int, int, int, int, list[int]]:
+    """preflop_spot의 세 값, 마지막 풀 레이즈 금액(없으면 0), 풀 레이즈한 플레이어 순서."""
     raises = limpers = callers = full = 0
+    raisers = []
     level = increment = max(state.blinds_or_straddles)
     for operation in state.operations:
         if isinstance(operation, CompletionBettingOrRaisingTo):
@@ -362,13 +373,14 @@ def _preflop_actions(state: State) -> tuple[int, int, int, int]:
                 callers = 0
                 increment = operation.amount - level
                 full = operation.amount
+                raisers.append(operation.player_index)
             level = max(level, operation.amount)
         elif isinstance(operation, CheckingOrCalling):
             if raises:
                 callers += 1
             else:
                 limpers += 1
-    return raises, limpers, callers, full
+    return raises, limpers, callers, full, raisers
 
 
 def street_actions(state: State) -> list[tuple[int, bool]]:
@@ -445,24 +457,13 @@ class StyleBot:
     def _preflop(self, state: State) -> None:
         s = self.playing
         player = state.actor_index
-        count = len(state.stacks)
         bb = max(state.blinds_or_straddles)
         hand = hand_class(state.hole_cards[player])
         stack = state.stacks[player] + state.bets[player]
         top_bet = max(state.bets)
-        raises, limpers, callers = preflop_spot(state)
+        raises, limpers, callers, _, raisers = _preflop_actions(state)
         self._depth = stack_depth(s, effective_stack(state, player) / bb)
-
-        # 포지션: 헤즈업은 0번이 BB, 1번이 버튼·SB. 데드 SB면 0번이 BB다.
-        dead_sb = dead_small_blind(state.blinds_or_straddles)
-        if count == 2:
-            pos = ("BB", "BTN/SB")[player]
-        elif player == 0 and not dead_sb:
-            pos = "SB"
-        elif player == (0 if dead_sb else 1):
-            pos = "BB"
-        else:
-            pos = SEATS_FROM_BUTTON[min(count - 1 - player, len(SEATS_FROM_BUTTON) - 1)]
+        pos = seat_position(state, player)
 
         def raise_by(amount):
             self._raise_to(state, amount)
@@ -484,11 +485,15 @@ class StyleBot:
             else:
                 self._fold_or_check(state)
         elif raises == 1:
-            group = VS_OPEN_GROUP.get(pos, "BTN")
-            if callers and hand in self._range("squeeze.raise"):
-                raise_by((3 + callers) * top_bet)
-            elif hand in self._range("vs_open.raise", group):
-                raise_by(3 * top_bet)
+            opener = seat_position(state, raisers[0])
+            group = vs_open_key(opener, pos)
+            squeeze = OPENER_GROUP[opener] if OPENER_GROUP[opener] in ("EP", "MP") else "LATE"
+            if callers:  # 콜러가 있으면 3벳은 스퀴즈 레인지로만 한다
+                three_bet = scale(self._range("squeeze.raise", squeeze), SQUEEZE_PER_CALLER ** (callers - 1))
+            else:
+                three_bet = self._range("vs_open.raise", group)
+            if hand in three_bet:
+                raise_by((3 + callers) * top_bet)  # 콜러가 없으면 3배
             elif s.scared and top_bet > SCARED_RAISE * stack:
                 self._fold_or_check(state)
             elif hand in self._range("vs_open.call", group):
@@ -496,9 +501,11 @@ class StyleBot:
             else:
                 self._fold_or_check(state)
         elif raises == 2:
-            if hand in self._range("vs_3bet.raise"):
+            # 포스트플랍은 번호 순서로 행동하므로, 3벳한 사람보다 번호가 크면 포지션이 있다(IP).
+            side = "IP" if player > raisers[1] else "OOP"
+            if hand in self._range("vs_3bet.raise", side):
                 raise_by(2.2 * top_bet)
-            elif hand in self._range("vs_3bet.call") and not (s.scared and top_bet > SCARED_RAISE * stack):
+            elif hand in self._range("vs_3bet.call", side) and not (s.scared and top_bet > SCARED_RAISE * stack):
                 state.check_or_call()
             else:
                 self._fold_or_check(state)

@@ -162,7 +162,7 @@ class StyleBehaviorTest(unittest.TestCase):
                 state.deal_hole(hole)
             bot.act(state)
             return state.bets[2]
-        self.assertEqual(open_with_55(), 600)
+        self.assertEqual(open_with_55(), 500)  # 2.5BB 오픈
         bot.bubble(True)
         self.assertEqual(open_with_55(), 0)
 

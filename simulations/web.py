@@ -13,15 +13,15 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 from pokerkit import ChipsPushing, Folding, HandHistory, HoleCardsShowingOrMucking, HoleDealing, State
 
-from bots.ranges import GRID, percent
-from bots.styles import BASE_STYLES, DEPTHS, LABELS, MAJOR_LABELS, PUSH, TRAITS, combine, depth_label, preflop_ranges
+from bots.styles import LABELS, MAJOR_LABELS
 from simulations.cash import run_cash
 from simulations.hand import CHIP_UNIT, record_path
 from simulations.human import HumanPlayer, blinds_text, dead_small_blind, position
+from simulations.range_table import range_view
 from simulations.tournament import load_structure, make_bots, run_tournament
 
 PAGE = Path(__file__).with_name("web.html")
@@ -134,27 +134,6 @@ class WebPlayer(HumanPlayer):
             "log": self.log[-40:],
             "prompt": prompt,
         }
-
-
-def range_view(query: str) -> dict:
-    """레인지 표 페이지에 줄 데이터. query는 'base=TAG&trait=TILTER&depth=mid' 꼴이다."""
-    params = parse_qs(query)
-    base = next((s for s in BASE_STYLES if s.name == params.get("base", ["TAG"])[0]), BASE_STYLES[0])
-    traits = [t for t in TRAITS if t.name in params.get("trait", [])]
-    style = combine(base, *traits)
-    depths = [*DEPTHS, PUSH]
-    depth = params.get("depth", ["mid"])[0]
-    depth = depth if depth in depths else "mid"
-    return {
-        "grid": GRID,
-        "bases": [{"name": s.name, "label": s.label} for s in BASE_STYLES],
-        "traits": [{"name": t.name, "label": t.label} for t in TRAITS],
-        "depths": [{"name": d, "label": depth_label(style, d)} for d in depths],
-        "base": base.name, "selected_traits": [t.name for t in traits], "depth": depth, "label": style.label,
-        "rows": [{"title": title, "raise": sorted(raise_hands), "call": sorted(call_hands - raise_hands),
-                  "raise_pct": round(percent(raise_hands)), "call_pct": round(percent(call_hands - raise_hands))}
-                 for title, raise_hands, call_hands in preflop_ranges(style, depth)],
-    }
 
 
 def serve(hub: Hub, port: int) -> ThreadingHTTPServer:

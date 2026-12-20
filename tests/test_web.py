@@ -4,10 +4,14 @@ import threading
 import time
 import unittest
 import urllib.request
+from urllib.parse import urlencode
 
+from bots.ranges import combos
+from bots.styles import TAG, style_range
 from simulations.hand import play_hand
+from simulations.range_table import range_view
 from simulations.tournament import make_bots
-from simulations.web import Hub, WebPlayer, range_view, serve
+from simulations.web import Hub, WebPlayer, serve
 
 
 def answer_until_done(hub, done, replies):
@@ -82,28 +86,198 @@ class WebPlayerTest(unittest.TestCase):
         self.assertIn('href="/ranges"', page)
         page = urllib.request.urlopen(f"http://127.0.0.1:{port}/ranges").read().decode()
         self.assertIn("<title>yapp 레인지 표</title>", page)
-        data = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/ranges.json?base=FISH&trait=ACE_MAGNET&depth=deep"))
-        self.assertEqual((data["label"], data["depth"]), ("피쉬 + 에이스 매그넷", "deep"))
+        data = json.load(urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/ranges.json?line=f,f,f,f,f,r,f,f&lock=CO:FISH:ACE_MAGNET"))
+        self.assertEqual([s["label"] for s in data["seats"] if s["name"] == "CO"], ["피쉬 + 에이스 매그넷"])
         server.shutdown()
         server.server_close()
 
 
-class RangeViewTest(unittest.TestCase):
-    def test_range_view(self):
-        data = range_view("")
-        self.assertEqual((data["base"], data["depth"], data["label"]), ("TAG", "mid", "TAG"))
-        self.assertEqual(len(data["grid"]), 13)
-        self.assertEqual([d["name"] for d in data["depths"]], ["deep", "mid", "short", "push"])
-        first = data["rows"][0]
-        self.assertTrue(first["title"].startswith("오픈 UTG"))
-        self.assertIn("AA", first["raise"])
-        self.assertFalse(set(first["raise"]) & set(first["call"]))  # 레이즈 핸드는 콜 칸에 다시 넣지 않는다
+CO_OPENS = "line=f,f,f,f,f,r,f,f"  # 9인: CO가 열고 BB까지 폴드 → BB 차례
+TO_BTN = "line=f,f,f,f,f,f"  # 9인: 버튼까지 폴드 → BTN 차례
+BTN_3BETS = "line=f,f,f,f,f,r,r,f,f"  # CO 오픈, BTN 3벳 → CO 차례
 
-    def test_push_depth_and_unknown_values(self):
-        data = range_view("base=NOPE&trait=NOPE&depth=push")
-        self.assertEqual((data["base"], data["selected_traits"]), ("TAG", []))
-        self.assertEqual(len(data["rows"]), 2)
-        self.assertEqual(range_view("depth=zzz")["depth"], "mid")
+
+def weight(query, part="raise"):
+    """그 액션을 하는 콤보 수(빈도 포함)."""
+    return sum(combos(h) * f[part] for h, f in range_view(query)["strategy"].items())
+
+
+class RangeViewTest(unittest.TestCase):
+    def test_defaults(self):
+        data = range_view("")
+        self.assertEqual((data["size"], data["start"], data["ante"], data["actor"], data["spot"], data["line"]),
+                         (9, 100, "bb", "UTG", "오픈", []))
+        self.assertEqual([s["label"] for s in data["sizes"]], ["헤즈업"] + [f"{n}인" for n in range(3, 12)])
+        self.assertEqual({s["read"] for s in data["seats"]}, {"UNKNOWN"})  # 읽음이 없으면 언노운
+        self.assertEqual([o["label"] for o in data["options"]], ["폴드", "림프 1", "오픈 2.5", "올인 100"])
+        # 앤티 없이 모두 기준(균형)이면 기준 오픈 레인지 그대로다(9인 UTG = 11인 UTG+2).
+        baseline = urlencode([("lock", f"{s['name']}:BASELINE") for s in data["seats"]])
+        self.assertEqual(set(range_view("ante=none&" + baseline)["strategy"]), style_range(TAG, "open", "UTG+2"))
+
+    def test_live_table_seats(self):
+        seats = range_view("")["seats"]
+        self.assertEqual([(s["seat"], s["name"]) for s in seats][:3], [(1, "SB"), (2, "BB"), (3, "UTG")])  # 딜러 왼쪽부터
+        self.assertEqual([s["name"] for s in seats if s["button"]], ["BTN"])
+        self.assertEqual({s["name"]: s["bet"] for s in seats if s["bet"]}, {"SB": 0.5, "BB": 1})
+        self.assertEqual(range_view("")["pot"], 2.5)  # 블라인드 1.5 + BB 앤티 1
+        self.assertEqual([s["name"] for s in range_view("size=3")["seats"]], ["SB", "BB", "BTN"])
+        self.assertEqual([s["name"] for s in range_view("size=5")["seats"]], ["SB", "BB", "HJ", "CO", "BTN"])
+        self.assertEqual(range_view("size=2")["actor"], "BTN/SB")
+
+    def test_tree_follows_any_line(self):
+        # UTG+1 오픈, LJ 3벳, HJ 콜드콜, BTN 올인 → SB 차례, 다시 올릴 수 없다.
+        data = range_view("line=f,r,f,r,c,f,a")
+        self.assertEqual([f"{h['seat']} {h['label']}" for h in data["history"]],
+                         ["UTG 폴드", "UTG+1 오픈 2.5", "UTG+2 폴드", "LJ 3벳 7.5", "HJ 콜 7.5", "CO 폴드", "BTN 4벳 올인 100"])
+        self.assertEqual(data["actor"], "SB")
+        self.assertEqual([o["token"] for o in data["options"]], ["f", "c"])
+        self.assertTrue(data["spot"].endswith("올인"))
+        self.assertFalse(any(f["raise"] for f in data["strategy"].values()))
+        # 4벳 뒤에는 5벳(100BB면 올인)이 있다.
+        data = range_view("line=f,r,f,r,f,f,f,f,f,r")
+        self.assertEqual((data["actor"], data["spot"]), ("LJ", "4벳을 받음"))
+        self.assertEqual(data["raise_label"], "올인 100")
+        # 딥스택이면 6벳까지 레이즈로 간다.
+        data = range_view("start=500&line=f,r,f,r,f,f,f,f,f,r,r,r")
+        self.assertEqual((data["actor"], data["spot"]), ("LJ", "6벳을 받음"))
+        # 콜드 3벳 이상, 스퀴즈, 림프 팟
+        self.assertEqual(range_view("line=f,r,f,r")["spot"], "콜드로 3벳을 받음")
+        self.assertEqual(range_view("line=f,r,f,c,c")["spot"], "스퀴즈 (콜러 2명)")
+        self.assertEqual(range_view("line=f,f,f,f,f,f,c,c")["spot"], "림프 팟")
+        # 끝: 모두 폴드, 콜로 닫힘. 맞지 않는 액션부터는 버린다.
+        self.assertIn("BB", range_view("line=f,f,f,f,f,f,f,f")["end"])
+        self.assertIn("플랍", range_view(CO_OPENS + ",c")["end"])
+        self.assertEqual(range_view("line=f,x,r")["line"], ["f"])
+
+    def test_bluffs_only_when_raise_ev_is_positive(self):
+        for line in (CO_OPENS, BTN_3BETS, "line=f,r,f,r,f,f,f,f,f,r", "line=f,r,f,r", "start=500&line=f,r,f,r,f,f,f,f,f,r,r"):
+            data = range_view(line)
+            bluffs = {h for h, f in data["strategy"].items() if f["bluff"]}
+            self.assertTrue(all(data["ev"][h] > 0 for h in bluffs), line)  # 손으로 고른 블러프는 없다
+            # 블러프는 EV가 높은 후보부터 들어간다.
+            if bluffs:
+                self.assertGreaterEqual(min(data["ev"][h] for h in bluffs),
+                                        max((ev for h, ev in data["ev"].items() if h not in bluffs), default=-99))
+            self.assertLessEqual(data["bluff_share"], 40, line)  # 균형: 받는 사람의 팟 오즈까지만
+            # 밸류·콜 핸드는 블러프 후보가 아니다.
+            self.assertFalse(set(data["ev"]) & {h for h, f in data["strategy"].items() if not f["bluff"]})
+        self.assertEqual(range_view(TO_BTN)["shape"], "리니어")
+        self.assertEqual(range_view(TO_BTN)["ev"], {})  # 오픈은 기준 표만 쓴다
+        # 경계는 빈도를 섞는다.
+        self.assertTrue(any(0 < f["raise"] < 1 or 0 < f["call"] < 1 for f in range_view(CO_OPENS)["strategy"].values()))
+
+    def test_rec_reg_groups(self):
+        self.assertEqual([g["label"] for g in range_view("")["groups"]], ["언노운", "레크", "레귤러", "기준(균형)"])
+        self.assertEqual([s["label"] for s in range_view(CO_OPENS + "&lock=CO:REC")["seats"] if s["name"] == "CO"], ["레크"])
+        # 레크는 덜 열어 좁게 받고, 레귤러는 넓게 받는다.
+        self.assertLess(weight(CO_OPENS + "&lock=CO:REC", "call"), weight(CO_OPENS, "call"))
+        self.assertGreater(weight(CO_OPENS + "&lock=CO:REG", "call"), weight(CO_OPENS, "call"))
+        self.assertEqual(range_view(CO_OPENS + "&lock=CO:UNKNOWN")["strategy"], range_view(CO_OPENS)["strategy"])
+
+    def test_reads_change_the_actor_response(self):
+        self.assertLess(weight(CO_OPENS + "&lock=CO:NIT", "call"), weight(CO_OPENS, "call"))  # 좁게 여는 상대는 좁게 받는다
+        self.assertGreater(weight(CO_OPENS + "&lock=CO:MANIAC", "call"), weight(CO_OPENS, "call"))
+        # 3벳에 잘 접는 유리대포에게는 블러프 EV가 오르고, 안 접는 스테이션에게는 내려간다.
+        ev = lambda q: range_view(q)["ev"]["72o"]
+        self.assertGreater(ev(CO_OPENS + "&lock=CO:GLASS_CANNON"), ev(CO_OPENS))
+        self.assertLess(ev(CO_OPENS + "&lock=CO:STATION"), ev(CO_OPENS))
+        # 이미 폴드한 자리나 차례인 자리 자신의 읽음은 쓰지 않는다.
+        self.assertEqual(range_view(CO_OPENS + "&lock=UTG:MANIAC")["strategy"], range_view(CO_OPENS)["strategy"])
+        self.assertEqual(range_view(CO_OPENS + "&lock=BB:MANIAC")["strategy"], range_view(CO_OPENS)["strategy"])
+        self.assertTrue(any("닛 + 에이스 매그넷" in n for n in range_view(CO_OPENS + "&lock=CO:NIT:ACE_MAGNET")["notes"]))
+        # 블라인드가 약하게 막으면 더 훔치고, 넓게 3벳하는 상대에게는 넓게 받는다.
+        self.assertGreater(weight(TO_BTN + "&lock=SB:NIT&lock=BB:NIT"), weight(TO_BTN))
+        self.assertLess(weight(TO_BTN + "&lock=SB:STATION&lock=BB:STATION"), weight(TO_BTN))
+        keep = lambda q: weight(q) + weight(q, "call")  # 4벳 + 콜
+        self.assertGreater(keep(BTN_3BETS + "&lock=BTN:MANIAC"), keep(BTN_3BETS))
+
+    def test_start_and_current_stacks(self):
+        self.assertEqual(range_view("start=500")["depth"], "very_deep")
+        data = range_view("start=500&stack=CO:30&" + CO_OPENS)
+        self.assertEqual((data["effective"], data["depth"]), (30, "short"))  # 내 500BB가 아니라 상대 30BB로 잰다
+        self.assertEqual(range_view("stack=BB:60&" + CO_OPENS)["depth"], "mid")  # 내가 더 짧으면 내 스택
+        # 10BB면 오픈이 곧 올인이고, 올인을 받으면 콜만 한다.
+        self.assertEqual([o["token"] for o in range_view("stack=CO:10&line=f,f,f,f,f")["options"]], ["f", "c", "a"])
+        push = range_view("stack=CO:10&line=f,f,f,f,f,a,f,f")
+        self.assertEqual(push["depth"], "push")
+        self.assertTrue(push["call_pct"] and not push["raise_pct"])
+
+    def test_raise_sizing_methods(self):
+        labels = lambda q: [o["label"] for o in range_view(q)["options"]]
+        self.assertEqual(range_view("")["sizing"], "auto")
+        self.assertIn("오픈 2.5", labels(""))
+        # 라이브: 얼리 4.5배, 레이트(CO·BTN) 3.5배. 3벳도 같은 배수(블라인드는 얼리).
+        self.assertIn("오픈 4.5", labels("sizing=live"))  # 9인 UTG
+        self.assertIn("오픈 3.5", labels("sizing=live&line=f,f,f,f,f"))  # CO
+        self.assertIn("3벳 15.8", labels("sizing=live&line=f,f,f,f,f,r,f,f"))  # BB가 CO 3.5 오픈에 4.5배
+        # MSS: 지금 팟(블라인드 1.5 + BB 앤티 1) + 3BB, 얼리 +1, 미들 +0.5, 레이트 0
+        self.assertIn("오픈 6.5", labels("sizing=mss"))  # UTG(얼리)
+        self.assertIn("오픈 6", labels("sizing=mss&line=f,f,f"))  # LJ(미들)
+        self.assertIn("오픈 5.5", labels("sizing=mss&line=f,f,f,f,f"))  # CO
+        # 커스텀: 오픈 3BB, 3벳 3배, 4벳 이후 2배
+        q = "sizing=custom&c_open=3&c_three=3&c_four=2"
+        self.assertIn("오픈 3", labels(q))
+        self.assertIn("3벳 9", labels(q + "&line=f,f,f,f,f,r,f,f"))
+        self.assertIn("4벳 18", labels(q + "&line=f,f,f,f,f,r,f,f,r"))
+        self.assertEqual(range_view("sizing=custom&c_open=abc")["custom"]["open"], 2.5)  # 숫자가 아니면 기본값
+        self.assertEqual(range_view("sizing=nope")["sizing"], "auto")
+
+    def test_held_hands_replace_ranges(self):
+        q = "line=f,f,f,f,f,r,f,f,c&board=Ah,7c,2d"
+        data = range_view(q + "&hold=CO:KK")
+        self.assertEqual(data["holds"], {"CO": ["KK"]})
+        self.assertEqual(data["ranges"]["CO"], {"KK": 1.0})  # 들고 있다고 정하면 그 핸드만
+        self.assertGreater(len(data["ranges"]["BB"]), 1)  # 정하지 않은 자리는 모른다고 보고 레인지
+        self.assertEqual(data["analysis"]["players"]["CO"]["categories"]["pair"], 100)  # KK는 A 아래 페어
+        # 여러 개(기억나지 않을 때)도 되고, 모르는 핸드 이름은 버린다.
+        self.assertEqual(range_view(q + "&hold=BB:A5s,A4s,XX")["holds"], {"BB": ["A5s", "A4s"]})
+
+    def test_custom_preflop_raise(self):
+        # UTG 림프 뒤 UTG+1이 2BB로 민레이즈(기본 아이솔레이션은 오픈 + 림퍼당 1BB)
+        data = range_view("line=c,r2")
+        self.assertEqual([h["label"] for h in data["history"]], ["림프 1", "레이즈 2"])
+        self.assertEqual(data["line"], ["c", "r2"])
+        self.assertEqual(range_view("line=c,r1.5")["line"], ["c"])  # 최소 레이즈(2)보다 작으면 버린다
+        self.assertEqual(range_view("line=r7")["history"][0]["label"], "오픈 7")
+        self.assertEqual(range_view("line=r7,r12")["line"], ["r7"])  # 3벳 12는 최소 레이즈(13) 미만이라 버린다
+        self.assertEqual(range_view("line=r7,r13")["history"][1]["label"], "3벳 13")
+
+    def test_antes(self):
+        self.assertGreater(weight(TO_BTN + "&ante=bb"), weight(TO_BTN + "&ante=none"))
+        self.assertGreater(weight(CO_OPENS + "&ante=all", "call"), weight(CO_OPENS + "&ante=none", "call"))
+        self.assertEqual(range_view("ante=all")["pot"], 1.5 + 9 * 0.125)
+        self.assertTrue(any("앤티" in n for n in range_view(TO_BTN)["details"]))  # 기본이 BB 앤티
+        self.assertFalse(any("앤티" in n for n in range_view(TO_BTN)["notes"]))  # 화면 글에는 설정을 다시 쓰지 않는다
+        # 3벳 팟에는 앤티를 반영하지 않는다.
+        self.assertEqual(range_view(BTN_3BETS + "&ante=bb")["strategy"], range_view(BTN_3BETS + "&ante=none")["strategy"])
+
+    def test_early_chips_per_seat(self):
+        data = range_view("start=100&early=20&late=UTG")  # 얼리칩 20BB
+        stacks = {s["name"]: (s["stack"], s["early"]) for s in data["seats"]}
+        self.assertEqual(stacks["BB"], (120, True))
+        self.assertEqual(stacks["UTG"], (100, False))  # 늦게 들어와 얼리칩을 못 받았다
+        self.assertEqual(range_view("early=20&stack=BB:50")["seats"][1]["stack"], 50)  # 직접 정한 현재 스택이 우선
+        self.assertEqual(range_view("start=30&early=50&late=CO&" + CO_OPENS)["effective"], 30)
+        self.assertEqual(range_view("start=100&early=16.7")["seats"][0]["stack"], 116.7)  # 소수도 받는다
+        self.assertEqual(range_view("early=-5")["early"], 0)
+
+    def test_buy_in_policy_is_shown_only(self):
+        self.assertEqual((range_view("")["buyin"], range_view("")["times_choices"]), ("freezeout", []))
+        data = range_view("buyin=rebuy&times=0")
+        self.assertEqual((data["buyin"], data["times"]), ("rebuy", 0))
+        self.assertEqual([c["label"] for c in data["times_choices"]], ["1회", "2회", "3회", "무제한"])
+        self.assertEqual([b["label"] for b in data["buyins"]], ["프리즈아웃", "리엔트리", "리바이"])
+        self.assertEqual(range_view("buyin=rebuy&times=9")["times"], 1)  # 고를 수 없는 횟수는 첫 값
+        # 리엔트리는 총 참여 횟수를 숫자로 받는다. 기본 2, 0은 무제한.
+        self.assertEqual([range_view(f"buyin=reentry&times={t}")["times"] for t in ("9", "", "x", "0", "-3")], [9, 2, 2, 0, 0])
+        self.assertEqual(range_view(TO_BTN + "&buyin=rebuy")["strategy"], range_view(TO_BTN)["strategy"])  # 레인지는 그대로
+
+    def test_unknown_values_fall_back(self):
+        data = range_view("size=99&start=7&ante=x&early=abc&line=zz&stack=CO:abc&lock=CO:NOPE")
+        self.assertEqual((data["size"], data["start"], data["ante"], data["early"], data["actor"], data["line"]),
+                         (9, 100, "bb", 0, "UTG", []))
+        self.assertEqual({s["read"] for s in data["seats"]}, {"UNKNOWN"})
 
 
 if __name__ == "__main__":
