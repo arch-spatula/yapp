@@ -65,7 +65,8 @@ class Table:
         return self.seats[b + 1:] + self.seats[:b + 1]
 
     def move_button(self) -> None:
-        self.button = self.button % len(self.seats) + 1
+        # 항상 seats 안의 위치로 둔다. len(seats)로 남기면 끝에 새로 앉은 사람이 버튼이 된다.
+        self.button = (self.button + 1) % len(self.seats)
 
     def remove(self, player: str) -> None:
         i = self.seats.index(player)

@@ -59,6 +59,13 @@ class BalanceTest(unittest.TestCase):
         self.assertEqual(sorted(len(t.seats) for t in tables), [7, 7])
         self.assertEqual(sorted(sum((t.seats for t in tables), [])), list("abcdefghijklmn"))
 
+    def test_button_stays_after_player_joins(self):
+        table = Table(1, list("abc"))  # 첫 판 버튼은 c
+        table.move_button()
+        self.assertEqual(table.order()[-1], "a")
+        table.seats.append("e")  # balance가 옮겨 온 사람은 끝에 앉는다
+        self.assertEqual(table.order(), list("bcea"))  # 버튼은 그대로 a, 새로 온 e는 블라인드 다음
+
 
 class TournamentTest(unittest.TestCase):
     def check(self, name, players, seed):

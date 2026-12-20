@@ -5,6 +5,7 @@
 
 import math
 import random
+from collections import Counter
 from dataclasses import dataclass
 
 from pokerkit import BoardDealing, CompletionBettingOrRaisingTo, Label, State
@@ -35,11 +36,32 @@ def chen_score(cards) -> float:
     return math.ceil(score)
 
 
+def board_strength(board: list[str]) -> int:
+    """보드 카드만으로 만든 족보 등급. 스트레이트와 플러시는 보드 5장이 다 깔렸을 때만 된다."""
+    counts = sorted(Counter(c[0] for c in board).values(), reverse=True)
+    if counts[0] == 4:
+        return 7
+    if counts[:2] == [3, 2]:
+        return 6
+    if len(board) == 5 and len({c[1] for c in board}) == 1:
+        return 5
+    values = {RANK_ORDER.index(c[0]) + 2 for c in board}
+    values |= {1} if 14 in values else set()
+    if len(board) == 5 and any(set(range(low, low + 5)) <= values for low in range(1, 11)):
+        return 4
+    return {3: 3, 2: 2 if counts[:2] == [2, 2] else 1}.get(counts[0], 0)
+
+
 def made_strength(state: State, player: int) -> int:
-    """보드만으로 만든 페어는 빼고 센 족보 등급(0=하이카드 ~ 8=스트레이트 플러시)."""
+    """내 카드가 보탠 족보 등급(0=하이카드 ~ 8=스트레이트 플러시).
+
+    보드만으로 이미 만들어진 족보보다 높지 않으면 0이다. 보드 페어 위의 페어·투 페어는 한 등급 내린다.
+    """
     strength = LABEL_ORDER.index(state.get_hand(player, 0, 0).entry.label)
-    board = [repr(c)[0] for c in state.get_board_cards(0)]
-    board_paired = len(set(board)) < len(board)
+    board = [repr(c) for c in state.get_board_cards(0)]
+    if strength <= board_strength(board):
+        return 0
+    board_paired = len({c[0] for c in board}) < len(board)
     if board_paired and strength in (1, 2):
         strength -= 1
     return strength
@@ -223,6 +245,7 @@ class StyleBot:
             if start - state.stacks[self._seat] >= TILT_LOSS * start:
                 self.tilt_hands = TILT_HANDS
         self._seat = None
+        self._check_raise = None
 
     def act(self, state: State) -> None:
         self._seat = state.actor_index
@@ -324,7 +347,9 @@ class StyleBot:
             return
 
         pot_odds = to_call / (state.total_pot_amount + to_call)
-        equity = outs * (4 if street == 1 else 2) / 100  # 아웃 × 4%(플랍) / × 2%(턴) 근사
+        # 다음 한 장에 맞을 확률은 아웃 × 2%로 근사한다. 플랍에서 콜하면 올인이라 두 장을 다 보면 아웃 × 4%.
+        all_in = to_call >= state.stacks[player]
+        equity = outs * (4 if street == 1 and all_in else 2) / 100
         check_raising = self._check_raise == (id(state), street) and strength >= 1
         if trapping:
             state.check_or_call()

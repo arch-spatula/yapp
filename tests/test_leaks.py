@@ -70,6 +70,14 @@ class LeakStatsTest(unittest.TestCase):
         self.assertEqual((self.stats["B"].aggressive, self.stats["B"].calls), (1, 0))
         self.assertEqual((self.stats["D"].aggressive, self.stats["D"].calls), (0, 1))
 
+    def test_split_pot_counts_as_won_at_showdown(self):
+        # 보드 스트레이트로 A와 B가 팟을 나눠 가진다.
+        chop = hand("'p3 f', 'p4 f', 'p1 cbr 400', 'p2 cc', 'd db 9sTdJh', 'p1 cc', 'p2 cc', 'd db Qc', "
+                    "'p1 cc', 'p2 cc', 'd db Kd', 'p1 cc', 'p2 cc', 'p1 sm 2c3d', 'p2 sm 4h5s'")
+        stats = analyze([chop])
+        self.assertEqual(stats["A"].counts["W$SD"], [1, 1])
+        self.assertEqual(stats["B"].counts["W$SD"], [1, 1])
+
     def test_results_sum_to_zero(self):
         self.assertAlmostEqual(sum(s.net_bb for s in self.stats.values()), 0)
         # 1판: A 100 + B 200 + C 600 = +900

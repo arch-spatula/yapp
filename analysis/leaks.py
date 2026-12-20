@@ -7,7 +7,7 @@ import argparse
 from collections import defaultdict
 from pathlib import Path
 
-from pokerkit import HandHistory
+from pokerkit import ChipsPushing, HandHistory
 from pokerkit.notation import parse_action
 
 from simulations.hand import chip_divmod
@@ -123,6 +123,8 @@ def analyze_hand(hh: HandHistory, stats: dict) -> None:
             break
 
     showdown = saw_flop - folded if len(set(range(n)) - folded) > 1 else set()
+    # 팟(메인·사이드)을 하나라도 받으면 쇼다운에서 이긴 것으로 센다. 나눠 가진 팟도 포함한다.
+    won = {i for op in state.operations if isinstance(op, ChipsPushing) for i, amount in enumerate(op.amounts) if amount}
     for i, name in enumerate(names):
         s = stats[name]
         s.hands += 1
@@ -134,7 +136,7 @@ def analyze_hand(hh: HandHistory, stats: dict) -> None:
         if i in saw_flop:
             s.count("WTSD", i in showdown)
         if i in showdown:
-            s.count("W$SD", state.payoffs[i] > 0)
+            s.count("W$SD", i in won)
 
 
 def load(paths) -> list[HandHistory]:

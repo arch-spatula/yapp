@@ -4,8 +4,8 @@ import warnings
 
 from pokerkit import NoLimitTexasHoldem
 
-from bots.styles import (DONK_BETTOR, MANIAC, MIN_RAISER, SHORT_STACKER, TAG, TILTER, BUBBLE_NIT, TILT_HANDS,
-                         StyleBot, draw_outs)
+from bots.styles import (CHECK_RAISER, DONK_BETTOR, MANIAC, MIN_RAISER, SHORT_STACKER, TAG, TILTER, BUBBLE_NIT,
+                         TILT_HANDS, StyleBot, draw_outs, made_strength)
 from simulations.cash import run_cash
 from simulations.hand import AUTOMATIONS, chip_divmod
 from simulations.tournament import load_structure
@@ -56,9 +56,45 @@ class DrawOutsTest(unittest.TestCase):
         self.assertEqual(draw_outs(state, 0), 0)
 
 
+class MadeStrengthTest(unittest.TestCase):
+    def strength(self, hole, board):
+        state = flop_state([hole, "8h8c"], board[:6])
+        for card in (board[6:8], board[8:10]):
+            if card:
+                while not state.can_deal_board():
+                    state.check_or_call()
+                state.deal_board(card)
+        return made_strength(state, 0)
+
+    def test_board_only_hands_are_not_mine(self):
+        self.assertEqual(self.strength("2c3d", "9sTdJhQcKd"), 0)  # 보드 스트레이트
+        self.assertEqual(self.strength("2c3d", "AhKhQh7h4h"), 0)  # 보드 플러시
+        self.assertEqual(self.strength("2c3d", "KsKh5d5cJs"), 0)  # 보드 투 페어
+        self.assertEqual(self.strength("2c3d", "7s7h7d"), 0)  # 보드 트립스
+
+    def test_my_cards_improve_the_board(self):
+        self.assertEqual(self.strength("5h5s", "KsKd5d"), 6)  # 보드 페어 위의 풀하우스
+        self.assertEqual(self.strength("AsKs", "Ks7d2c"), 1)  # 탑 페어
+        self.assertEqual(self.strength("2h3h", "AhKhQh7h4c"), 5)  # 내 카드로 만든 플러시
+
+
 class StyleBehaviorTest(unittest.TestCase):
+    def test_draw_folds_to_pot_sized_bet(self):
+        # 다음 한 장 18%로는 팟 크기 베팅(필요 승률 약 33%)에 콜하지 않는다.
+        state = flop_state(["As3s", "8h8c"], "Qs7s2d")
+        state.check_or_call()
+        state.complete_bet_or_raise_to(1200)
+        StyleBot(TAG, random.Random(0)).act(state)
+        self.assertFalse(state.statuses[0])
+
+    def test_check_raise_intent_ends_with_hand(self):
+        bot = StyleBot(CHECK_RAISER, random.Random(0))
+        bot._check_raise = (123, 1)
+        bot.hand_over(_quiet_state())
+        self.assertIsNone(bot._check_raise)
+
     def test_draws_call_with_pot_odds(self):
-        # 하이카드에 플러시 드로우(9아웃 ≈ 36%). 팟 1,200에 300 베팅이면 콜에 필요한 승률은 20%다.
+        # 하이카드에 플러시 드로우(다음 한 장 9아웃 ≈ 18%). 팟 1,200에 300 베팅이면 콜에 필요한 승률은 약 17%다.
         state = flop_state(["As3s", "8h8c"], "Qs7s2d")
         state.check_or_call()  # 0번 체크
         state.complete_bet_or_raise_to(300)  # 1번 베팅
