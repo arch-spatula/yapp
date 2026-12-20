@@ -905,7 +905,8 @@ def range_view(query: str) -> dict:
     value_combos, bluff_combos = share(0, False), share(0, True)
     # 레인지 유형: 이 자리가 지금 들고 있는 레인지를 차트의 핸드 강도 순서(ORDER)로 세운다.
     # (상대 레인지 대비 에퀴티로 세우면 A5s 같은 블러프가 스몰 페어·수딧 커넥터보다 위에 와 보통 쓰는 분류와 어긋난다)
-    whole = {h: combos(h) * w for h, w in line_ranges(seats, ante, result["line"], depth_of, sizing, pay)[actor.name].items()}
+    own = line_ranges(seats, ante, result["line"], depth_of, sizing, pay)[actor.name]  # 핸드 → 비중(이 줄에서 남은 레인지)
+    whole = {h: combos(h) * w for h, w in own.items()}
     strength = {h: -i for i, h in enumerate(ORDER)}
     bluff_share = round(100 * bluff_combos / (value_combos + bluff_combos)) if bluff_combos else 0
     shape = shape_text(strategy, whole, strength, raise_option["label"].split(" ")[0] if raise_option else "레이즈",
@@ -923,6 +924,7 @@ def range_view(query: str) -> dict:
         "ev": {h: round(ev, 2) for h, ev in evs.items()},  # 블러프 후보(밸류·콜이 아닌 핸드)의 레이즈 EV(BB)
         "raise_pct": round(share(0) / 13.26), "call_pct": round(share(1) / 13.26),
         "shape": shape, "bluff_share": bluff_share,
+        "actor_range": {h: round(w, 3) for h, w in own.items() if w > 0.001},  # 차례인 자리가 지금 들고 있을 레인지
         "notes": notes, "details": details,
     })
     return result

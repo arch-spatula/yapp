@@ -125,7 +125,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     serve(Hub(), args.port)
     url = f"http://127.0.0.1:{args.port}/ranges"
-    print(f"{url} 에서 레인지 표를 보세요. 끝내려면 Ctrl+C")
+    print(f"{url} 에서 레인지 표를 보세요. 스팟 문제는 http://127.0.0.1:{args.port}/quiz 입니다. 끝내려면 Ctrl+C")
     webbrowser.open(url)
     try:
         threading.Event().wait()
