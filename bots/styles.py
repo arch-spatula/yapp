@@ -188,6 +188,7 @@ BUBBLE_NIT = Style("BUBBLE_NIT", "버블 닛", 1, open_score=8, call_score=9, re
 # 솔버 없이 흉내만 낸 근사다. 블러프·세미블러프와 방어 콜을 고르게 섞는다.
 BALANCED_REG = Style("BALANCED_REG", "균형형 레귤러(근사)", 1, open_score=7, call_score=8, reraise_score=10,
                      push_score=6, bet_strength=1, call_strength=1, bluff=0.25, call_down=0.3, semi_bluff=0.6)
+MAJOR_WEIGHT = 5  # 빈도가 이 이상이면 주요 성향(빠른 라벨에 바로 보인다)
 STYLES = (TAG, LAG, STATION, NIT, MANIAC, TIGHT_PASSIVE, GLASS_CANNON, FISH, WHALE,
           DRAW_CHASER, ACE_MAGNET, DONK_BETTOR, TILTER,
           FIT_OR_FOLD, HERO_CALLER, SHORT_STACKER, TRAPPER, CHECK_RAISER, MIN_RAISER, SCARED_MONEY, BUBBLE_NIT,

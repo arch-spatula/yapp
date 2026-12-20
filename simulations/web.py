@@ -16,7 +16,7 @@ from pathlib import Path
 
 from pokerkit import ChipsPushing, Folding, HandHistory, HoleCardsShowingOrMucking, HoleDealing, State
 
-from bots.styles import STYLES
+from bots.styles import MAJOR_WEIGHT, STYLES
 from simulations.cash import run_cash
 from simulations.hand import CHIP_UNIT
 from simulations.human import HumanPlayer, position
@@ -140,7 +140,8 @@ def serve(hub: Hub, port: int) -> ThreadingHTTPServer:
         def do_GET(self):
             if self.path == "/view":
                 with hub.lock:
-                    view = dict(hub.view, labels=hub.labels, styles=[s.label for s in STYLES])
+                    view = dict(hub.view, labels=hub.labels, styles=[s.label for s in STYLES],
+                                major_styles=[s.label for s in STYLES if s.weight >= MAJOR_WEIGHT])
                     body = json.dumps(view, ensure_ascii=False).encode()
                 self._send(body, "application/json; charset=utf-8")
             else:
