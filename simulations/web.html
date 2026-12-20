@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>yapp 테이블</title>
+<style>
+  :root { --felt: #1f6b45; --rail: #5a3a22; --bg: #14181d; --panel: #1d232b; --text: #e8edf2; --muted: #93a1b0; --accent: #f2c14e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, "Noto Sans KR", sans-serif; display: grid; grid-template-columns: 1fr 300px; height: 100vh; }
+  main { display: grid; grid-template-rows: auto 1fr auto; padding: 16px; gap: 12px; min-width: 0; }
+  header { display: flex; justify-content: space-between; align-items: baseline; }
+  header h1 { font-size: 18px; margin: 0; }
+  header .blinds { color: var(--muted); }
+  .stage { position: relative; min-height: 420px; }
+  .table { position: absolute; inset: 12% 10%; background: radial-gradient(ellipse at center, #2a8a5a, var(--felt) 70%); border: 14px solid var(--rail); border-radius: 50%; box-shadow: inset 0 0 40px #0008, 0 10px 30px #0006; }
+  .center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; }
+  .board { display: flex; gap: 6px; justify-content: center; min-height: 64px; }
+  .pot { margin-top: 8px; font-weight: 600; color: var(--accent); }
+  .seat { position: absolute; transform: translate(-50%, -50%); width: 160px; text-align: center; transition: opacity .2s; }
+  .seat .box { background: var(--panel); border: 2px solid #33404d; border-radius: 10px; padding: 6px 8px; }
+  .seat.actor .box { border-color: var(--accent); box-shadow: 0 0 14px #f2c14e88; }
+  .seat.me .box { border-color: #6fb3ff; }
+  .seat.folded { opacity: .4; }
+  .seat .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .seat .pos { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 6px; background: #33404d; color: var(--muted); margin-left: 4px; }
+  .seat .pos.btn { background: #fff; color: #111; }
+  .seat .stack { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .seat .cards { display: flex; gap: 4px; justify-content: center; margin-bottom: 4px; min-height: 52px; }
+  .bet { position: absolute; transform: translate(-50%, -50%); background: #0007; border-radius: 12px; padding: 2px 10px; font-variant-numeric: tabular-nums; color: var(--accent); white-space: nowrap; }
+  .card { width: 40px; height: 56px; border-radius: 6px; background: #fdfdfd; color: #111; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: 700; line-height: 1; box-shadow: 0 2px 4px #0006; }
+  .card.small { width: 34px; height: 48px; font-size: 14px; }
+  .card .suit { font-size: 20px; }
+  .card.red { color: #d22; }
+  .card.back { background: repeating-linear-gradient(45deg, #2c5aa0 0 6px, #234a85 6px 12px); border: 2px solid #fff; }
+  .controls { background: var(--panel); border-radius: 12px; padding: 12px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; align-content: flex-start; min-height: 64px; }
+  .controls .text { flex-basis: 100%; color: var(--muted); }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer; background: #33404d; color: var(--text); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.fold { background: #8a2f2f; }
+  button.call { background: #2f6b8a; }
+  button.raise { background: #b5852a; }
+  button.primary { background: #2f8a55; }
+  .raise-box { display: flex; gap: 6px; align-items: center; }
+  .raise-box input[type=number] { width: 100px; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid #33404d; background: #10151a; color: var(--text); }
+  .raise-box input[type=range] { width: 180px; }
+  .presets button { padding: 6px 10px; font-size: 13px; }
+  aside { background: var(--panel); padding: 16px; overflow-y: auto; border-left: 1px solid #2a333d; }
+  aside h2 { font-size: 14px; color: var(--muted); margin: 0 0 8px; }
+  aside ol { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.7; }
+  .key { font-size: 11px; color: var(--muted); margin-left: 4px; }
+  .seat:not(.me) .box { cursor: pointer; }
+  .seat .label { margin-top: 3px; font-size: 12px; color: #111; background: #9fd4ff; border-radius: 6px; padding: 1px 6px; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .seat .label.empty { background: none; color: var(--muted); }
+  .seat.editing .box { border-color: #9fd4ff; }
+  .editor { background: #10151a; border: 1px solid #2a333d; border-radius: 10px; padding: 12px; margin-bottom: 16px; }
+  .editor h3 { margin: 0 0 8px; font-size: 14px; }
+  .editor .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .editor .chips button { padding: 6px 10px; font-size: 13px; }
+  .editor input { width: 100%; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid #33404d; background: #1d232b; color: var(--text); margin-bottom: 8px; }
+  .editor .row { display: flex; gap: 6px; }
+  .hint { font-size: 12px; color: var(--muted); margin: 0 0 12px; }
+  .done { display: flex; gap: 32px; flex-basis: 100%; flex-wrap: wrap; }
+  .done h3 { margin: 0 0 6px; font-size: 14px; color: var(--muted); }
+  .reveal { border-collapse: collapse; font-size: 14px; }
+  .reveal th, .reveal td { padding: 4px 12px; text-align: left; border-bottom: 1px solid #2a333d; }
+  .reveal th { color: var(--muted); font-weight: 500; }
+  .reveal .hit { color: #6fdc8c; }
+  .reveal .miss { color: #ff7b7b; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1 id="title">연결 중…</h1><span class="blinds" id="blinds"></span></header>
+  <div class="stage" id="stage"><div class="table"><div class="center"><div class="board" id="board"></div><div class="pot" id="pot"></div></div></div></div>
+  <div class="controls" id="controls"></div>
+</main>
+<aside><div id="editor"></div><p class="hint">좌석을 누르면 관찰한 성향을 라벨로 붙일 수 있습니다.</p><h2>이번 판 진행</h2><ol id="log"></ol></aside>
+<script>
+const SUITS = { s: "♠", h: "♥", d: "♦", c: "♣" };
+let view = { version: -1 };
+let pending = false;
+let editing = null;  // 라벨을 편집 중인 플레이어 이름
+const QUICK_LABELS = ["TAG", "LAG", "콜링 스테이션", "닛"];
+const STYLE_NAMES = { TAG: "TAG", LAG: "LAG", STATION: "콜링 스테이션", NIT: "닛" };  // 실제 성향 → 빠른 라벨
+
+function card(code, small) {
+  const el = document.createElement("div");
+  el.className = "card" + (small ? " small" : "");
+  if (!code) { el.classList.add("back"); return el; }
+  const [rank, suit] = code;
+  if (suit === "h" || suit === "d") el.classList.add("red");
+  el.innerHTML = `<span>${rank === "T" ? "10" : rank}</span><span class="suit">${SUITS[suit]}</span>`;
+  return el;
+}
+
+function seatPoint(i, n, me, rx, ry) {
+  // 나를 아래 가운데(90°)에 두고 시계 방향으로 배치한다.
+  const angle = Math.PI / 2 + ((i - me + n) % n) * 2 * Math.PI / n;
+  return [50 + rx * Math.cos(angle), 50 + ry * Math.sin(angle)];
+}
+
+function render() {
+  document.getElementById("title").textContent = view.title || "";
+  const done = (view.prompt || {}).kind === "done";
+  document.getElementById("stage").hidden = done;
+  document.querySelector("main").style.gridTemplateRows = done ? "auto auto" : "";
+  document.querySelector("main").style.alignContent = done ? "start" : "";
+  document.getElementById("blinds").textContent = view.blinds ? "블라인드 " + view.blinds : "";
+  const stage = document.getElementById("stage");
+  stage.querySelectorAll(".seat, .bet").forEach(el => el.remove());
+  const board = document.getElementById("board");
+  board.replaceChildren(...(view.board || []).map(c => card(c)));
+  const pot = document.getElementById("pot");
+  if (view.winners && view.winners.length && !view.pot) pot.textContent = "팟 획득: " + view.winners.join(", ");
+  else pot.textContent = view.seats ? "팟 " + view.pot.toLocaleString() : "";
+
+  const seats = view.seats || [];
+  const me = seats.findIndex(s => s.me);
+  seats.forEach((s, i) => {
+    const [x, y] = seatPoint(i, seats.length, me, 44, 42);
+    const el = document.createElement("div");
+    el.className = "seat" + (s.actor ? " actor" : "") + (s.me ? " me" : "") + (s.folded ? " folded" : "") + (s.name === editing ? " editing" : "");
+    el.style.left = x + "%"; el.style.top = y + "%";
+    const cards = document.createElement("div");
+    cards.className = "cards";
+    if (!s.folded || s.cards) (s.cards || [null, null]).forEach(c => cards.append(card(c, true)));
+    const box = document.createElement("div");
+    box.className = "box";
+    const btn = s.position.startsWith("BTN") ? " btn" : "";
+    box.innerHTML = `<div class="name">${s.name}<span class="pos${btn}">${s.position}</span></div><div class="stack">${s.stack.toLocaleString()}</div>`;
+    if (!s.me) {
+      const label = (view.labels || {})[s.name];
+      const tag = document.createElement("div");
+      tag.className = "label" + (label ? "" : " empty");
+      tag.textContent = label || "+ 라벨";
+      box.append(tag);
+      box.onclick = () => { editing = s.name; render(); };
+    }
+    el.append(cards, box);
+    stage.append(el);
+    if (s.bet) {
+      const [bx, by] = seatPoint(i, seats.length, me, 27, 23);
+      const bet = document.createElement("div");
+      bet.className = "bet"; bet.style.left = bx + "%"; bet.style.top = by + "%";
+      bet.textContent = s.bet.toLocaleString();
+      stage.append(bet);
+    }
+  });
+
+  document.getElementById("log").replaceChildren(...(view.log || []).map(line => {
+    const li = document.createElement("li"); li.textContent = line; return li;
+  }));
+  renderEditor();
+  const aside = document.querySelector("aside");
+  aside.scrollTop = aside.scrollHeight;
+  renderControls();
+}
+
+function button(label, cls, text, key) {
+  const b = document.createElement("button");
+  b.className = cls;
+  b.innerHTML = label + (key ? `<span class="key">${key}</span>` : "");
+  b.disabled = pending;
+  b.onclick = () => send(text);
+  return b;
+}
+
+function renderControls() {
+  const box = document.getElementById("controls");
+  box.replaceChildren();
+  const p = view.prompt || {};
+  if (p.kind === "action") {
+    const UNIT = p.unit;
+    const me = view.seats.find(s => s.me);
+    if (p.can_fold) box.append(button("폴드", "fold", "f", "F"));
+    box.append(button(p.to_call ? `콜 ${p.to_call.toLocaleString()}` : "체크", "call", "c", "C"));
+    if (p.min_raise !== undefined) {
+      const raise = document.createElement("div");
+      raise.className = "raise-box";
+      const range = Object.assign(document.createElement("input"), { type: "range", min: p.min_raise, max: p.max_raise, value: p.min_raise, step: UNIT });
+      const num = Object.assign(document.createElement("input"), { type: "number", min: p.min_raise, max: p.max_raise, value: p.min_raise, step: UNIT, id: "amount" });
+      range.oninput = () => num.value = range.value;
+      num.oninput = () => range.value = num.value;
+      const clamp = v => Math.max(p.min_raise, Math.min(p.max_raise, Math.round(v / UNIT) * UNIT));
+      const base = me.bet + p.to_call;  // 콜한 뒤 기준
+      const presets = document.createElement("div");
+      presets.className = "presets";
+      [["최소", p.min_raise], ["½팟", base + (view.pot + p.to_call) / 2], ["팟", base + view.pot + p.to_call], ["올인", p.max_raise]].forEach(([label, v]) => {
+        const b = document.createElement("button");
+        b.textContent = label; b.disabled = pending;
+        b.onclick = () => { num.value = range.value = clamp(v); };
+        presets.append(b);
+      });
+      const go = button(me.bet || p.to_call ? "레이즈" : "베팅", "raise", null, "R");
+      go.onclick = () => send("r " + clamp(+num.value));
+      raise.append(range, num, go);
+      box.append(raise, presets);
+    }
+  } else if (p.kind === "yesno") {
+    const t = document.createElement("div"); t.className = "text"; t.textContent = p.text.replace("[y/n]", "");
+    box.append(t, button("예", "primary", "y"), button("아니오", "", "n"));
+  } else if (p.kind === "next") {
+    box.append(button("다음 판", "primary", "next", "Enter"));
+  } else if (p.kind === "done") {
+    const t = document.createElement("div"); t.className = "text";
+    t.textContent = "대회가 끝났습니다. 터미널에서 Enter를 누르면 기록을 저장하고 종료합니다.";
+    const ul = document.createElement("ul");
+    ul.style.listStyle = "none"; ul.style.padding = "0"; ul.style.margin = "0";
+    (view.results || []).forEach(line => { const li = document.createElement("li"); li.textContent = line; ul.append(li); });
+    const done = document.createElement("div");
+    done.className = "done";
+    const standings = document.createElement("div");
+    standings.innerHTML = "<h3>결과</h3>";
+    standings.append(ul);
+    done.append(standings, revealTable());
+    box.append(t, done);
+  } else {
+    const t = document.createElement("div"); t.className = "text"; t.textContent = "다른 테이블이 진행 중입니다…";
+    box.append(t);
+  }
+}
+
+function revealTable() {
+  // 내가 붙인 라벨과 실제 성향 비교. 빠른 라벨과 같으면 맞힘, 다른 빠른 라벨이면 틀림, 직접 쓴 메모는 판정하지 않는다.
+  const wrap = document.createElement("div");
+  const labels = view.labels || {};
+  const rows = Object.entries(view.actual || {}).sort(([a], [b]) => a.localeCompare(b, "ko", { numeric: true }));
+  let judged = 0, hits = 0;
+  const table = document.createElement("table");
+  table.className = "reveal";
+  table.innerHTML = "<tr><th>플레이어</th><th>내 라벨</th><th>실제 성향</th><th></th></tr>";
+  rows.forEach(([name, style]) => {
+    const label = labels[name] || "";
+    const actual = STYLE_NAMES[style] || style;
+    let mark = "", cls = "";
+    if (QUICK_LABELS.includes(label)) {
+      judged++;
+      if (label === actual) { hits++; mark = "맞힘"; cls = "hit"; } else { mark = "틀림"; cls = "miss"; }
+    }
+    const tr = document.createElement("tr");
+    [name, label || "—", actual, mark].forEach((text, i) => {
+      const td = document.createElement("td"); td.textContent = text; if (i === 3) td.className = cls; tr.append(td);
+    });
+    table.append(tr);
+  });
+  const h = document.createElement("h3");
+  h.textContent = `라벨 비교 · 판정 ${judged}명 중 ${hits}명 맞힘`;
+  wrap.append(h, table);
+  return wrap;
+}
+
+function renderEditor() {
+  const box = document.getElementById("editor");
+  if (!editing) { box.replaceChildren(); box.className = ""; return; }
+  box.className = "editor";
+  const current = (view.labels || {})[editing] || "";
+  box.innerHTML = `<h3>${editing} 라벨</h3>`;
+  const chips = document.createElement("div");
+  chips.className = "chips";
+  QUICK_LABELS.forEach(label => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.onclick = () => saveLabel(editing, label);
+    chips.append(b);
+  });
+  const input = Object.assign(document.createElement("input"), { value: current, placeholder: "직접 입력 (예: 3벳 자주, 리버 블러프)", id: "label-input" });
+  input.onkeydown = e => { if (e.key === "Enter") saveLabel(editing, input.value); if (e.key === "Escape") closeEditor(); };
+  const row = document.createElement("div");
+  row.className = "row";
+  [["저장", "primary", () => saveLabel(editing, input.value)], ["지우기", "", () => saveLabel(editing, "")], ["닫기", "", closeEditor]].forEach(([label, cls, fn]) => {
+    const b = document.createElement("button"); b.textContent = label; b.className = cls; b.onclick = fn; row.append(b);
+  });
+  box.append(chips, input, row);
+}
+
+function closeEditor() { editing = null; render(); }
+
+async function saveLabel(name, label) {
+  view.labels = Object.assign({}, view.labels, { [name]: label.trim() });
+  if (!label.trim()) delete view.labels[name];
+  editing = null;
+  render();
+  await fetch("/label", { method: "POST", body: JSON.stringify({ name, label }) });
+}
+
+async function send(text) {
+  if (pending) return;
+  pending = true; renderControls();
+  await fetch("/answer", { method: "POST", body: JSON.stringify({ version: view.version, text }) });
+}
+
+async function poll() {
+  try {
+    const next = await (await fetch("/view")).json();
+    if (next.version !== view.version) { view = next; pending = false; render(); }
+    else if (JSON.stringify(next.labels) !== JSON.stringify(view.labels) && editing === null) { view.labels = next.labels; render(); }
+  } catch (e) {}
+  setTimeout(poll, 250);
+}
+
+document.addEventListener("keydown", e => {
+  if (e.target.id === "label-input") return;
+  if (e.target.tagName === "INPUT" && e.key !== "Enter") return;
+  const k = e.key.toLowerCase();
+  const p = view.prompt || {};
+  if (p.kind === "action") {
+    if (k === "f" && p.can_fold) send("f");
+    if (k === "c") send("c");
+    if ((k === "r" || (k === "enter" && e.target.id === "amount")) && p.min_raise !== undefined) {
+      const v = Math.max(p.min_raise, Math.min(p.max_raise, Math.round(+document.getElementById("amount").value / p.unit) * p.unit));
+      send("r " + v);
+    }
+  } else if (p.kind === "next" && k === "enter") send("next");
+});
+
+poll();
+</script>
+</body>
+</html>
