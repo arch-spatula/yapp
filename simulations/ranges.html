@@ -91,11 +91,24 @@
   .cat-strong { background: #c0392b; } .cat-top { background: #e67e22; } .cat-pair { background: #d4ac0d; } .cat-draw { background: #2e86c1; } .cat-air { background: #3a4552; }
   .catlegend { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; font-size: 11px; color: var(--muted); margin-top: 6px; }
   .catlegend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+  /* 핸드 리뷰 창: 지금 화면 상태와 제목·메모·싱킹 프로세스·AI 리뷰를 records/reviews/에 저장하고 다시 연다 */
+  h1 { display: flex; justify-content: space-between; align-items: center; }
+  #review { width: min(760px, 92vw); max-height: 90vh; background: var(--panel); color: var(--text); border: 1px solid #33404d; border-radius: 10px; padding: 14px 16px; }
+  #review::backdrop { background: rgba(0, 0, 0, .55); }
+  #review h3 { margin: 0 0 4px; font-size: 15px; }
+  #review label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 3px; }
+  #review input[type=text], #review textarea { width: 100%; font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 7px; border: 1px solid #33404d;
+                                               background: #10151a; color: var(--text); resize: vertical; }
+  #review .actions { display: flex; gap: 6px; margin: 10px 0; }
+  #review .saved { border-top: 1px solid #2a333d; margin-top: 6px; padding-top: 6px; max-height: 26vh; overflow-y: auto; }
+  #review .saved div { display: flex; gap: 6px; align-items: center; font-size: 12px; padding: 3px 0; }
+  #review .saved div span { flex: 1; }
+  #review .saved div.current span { color: var(--accent); }
 </style>
 </head>
 <body>
 <aside>
-  <h1>레인지 표 · 액션 트리</h1>
+  <h1>레인지 표 · 액션 트리 <button id="review-button">리뷰</button></h1>
   <div id="picks"></div>
   <div class="table" id="table"><div class="felt"></div><div class="dealer">딜러</div></div>
   <div id="editor"></div>
@@ -112,6 +125,7 @@
   <div class="legend" id="legend"></div>
 </main>
 <section id="board-panel"></section>
+<dialog id="review"></dialog>
 <script>
 // 페이지 상태. line은 UTG부터 고른 액션(f 폴드, c 체크·콜, r 레이즈, a 올인)이다.
 // stacks·locks·late는 자리 이름(UTG, BTN …) → 값이고, locks의 base는 분류(REC 등)나 성향 이름이다.
@@ -649,6 +663,72 @@ function renderBoard() {
   }
   panel.replaceChildren(...items);
 }
+
+// ── 핸드 리뷰 저장 ──────────────────────────────────────────────────────────
+// 리뷰 = 지금 화면 상태(pick) + 제목·메모·싱킹 프로세스·AI 리뷰(글). AI 리뷰는 적어 두는 칸이다(페이지가 AI를 부르지 않는다).
+let review = null;  // 열어 둔(또는 방금 저장한) 리뷰의 id·생성·수정 시각. 있으면 덮어쓸 수 있다.
+let reviewTexts = { title: "", memo: "", thinking: "", ai_review: "" };  // 창을 닫아도 남는 작성 중인 글
+const REVIEW_FIELDS = [["title", "제목", 0], ["memo", "메모", 2], ["thinking", "싱킹 프로세스", 6], ["ai_review", "AI 리뷰", 6]];
+const when = t => t ? t.replace("T", " ").slice(0, 16) : "";
+
+async function post(path, body) {
+  return (await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
+}
+async function openReviews() {
+  const list = await (await fetch("/reviews.json")).json();
+  renderReviews(list);
+  const box = document.getElementById("review");
+  if (!box.open) box.showModal();
+}
+function renderReviews(list) {
+  const box = document.getElementById("review");
+  const h = document.createElement("h3");
+  h.textContent = "핸드 리뷰";
+  const status = small(review ? `열린 리뷰 · 생성 ${when(review.created)} · 수정 ${when(review.updated)}` : "새 리뷰 (아직 저장하지 않음)");
+  const fields = REVIEW_FIELDS.flatMap(([key, label, rows]) => {
+    const input = Object.assign(document.createElement(rows ? "textarea" : "input"), rows ? { rows } : { type: "text" });
+    input.value = reviewTexts[key];
+    input.oninput = () => { reviewTexts[key] = input.value; };
+    return [Object.assign(document.createElement("label"), { textContent: label }), input];
+  });
+  const save = async id => {
+    const saved = await post("/review", { ...(id ? { id } : {}), ...reviewTexts, state: JSON.parse(JSON.stringify(pick)) });
+    review = { id: saved.id, created: saved.created, updated: saved.updated };
+    openReviews();
+  };
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  actions.append(button("새로 저장", false, () => save(null)),
+                 Object.assign(button("덮어쓰기", false, () => save(review.id)), { disabled: !review }),
+                 button("새 리뷰 시작", false, () => { review = null; reviewTexts = { title: "", memo: "", thinking: "", ai_review: "" }; openReviews(); }),
+                 button("닫기", false, () => box.close()));
+  const saved = document.createElement("div");
+  saved.className = "saved";
+  saved.append(...(list.length ? list.map(r => {
+    const item = document.createElement("div");
+    if (review && r.id === review.id) item.className = "current";
+    item.append(Object.assign(document.createElement("span"), { textContent: `${r.title || "(제목 없음)"} · 생성 ${when(r.created)} · 수정 ${when(r.updated)}` }),
+      button("열기", false, async () => {
+        const data = await (await fetch("/review.json?id=" + encodeURIComponent(r.id))).json();
+        if (!data) return openReviews();
+        review = { id: data.id, created: data.created, updated: data.updated };
+        reviewTexts = Object.fromEntries(REVIEW_FIELDS.map(([k]) => [k, data[k] || ""]));
+        Object.assign(pick, data.state);  // 저장할 때 없던 설정은 지금 값 그대로 둔다
+        editing = null;
+        box.close();
+        load();
+      }),
+      button("삭제", false, async () => {
+        if (!confirm(`'${r.title || "(제목 없음)"}' 리뷰를 지울까요?`)) return;
+        await post("/review/delete", { id: r.id });
+        if (review && review.id === r.id) review = null;
+        openReviews();
+      }));
+    return item;
+  }) : [small("저장한 리뷰가 없습니다. (records/reviews/에 저장됩니다)")]));
+  box.replaceChildren(h, status, ...fields, actions, saved);
+}
+document.getElementById("review-button").onclick = openReviews;
 
 load();
 </script>
