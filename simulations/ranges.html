@@ -26,7 +26,10 @@
   .table { position: relative; height: 230px; margin: 8px 0 6px; }
   .felt { position: absolute; inset: 22px 40px; border-radius: 110px; background: radial-gradient(ellipse at center, #2a8a5a, #1f6b45 70%); border: 9px solid #5a3a22; }
   .table .center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; white-space: nowrap; }
-  .table .center .card { display: inline-block; background: #f4f1ea; color: #111; border-radius: 4px; padding: 1px 3px; margin: 0 1px; font-weight: 700; font-size: 13px; min-width: 18px; }
+  /* 무늬 글자(♥♦·♣♠)가 서로 다른 폰트로 그려져 줄 높이가 달라지므로 높이를 고정하고, 테두리는 모든 카드에 같은 두께로 둔다 */
+  .table .center .card { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 20px; line-height: 1;
+                         vertical-align: middle; background: #f4f1ea; color: #111; border: 1px solid transparent; border-radius: 4px; padding: 0 3px; margin: 0 1px;
+                         font-weight: 700; font-size: 13px; min-width: 18px; }
   .table .center .card.guess { opacity: .6; border: 1px dashed #333; }
   .table .center .pot { font-size: 11px; color: #e8f5ec; margin-top: 2px; }
   .dealer { position: absolute; left: 50%; top: 0; transform: translateX(-50%); font-size: 11px; color: var(--muted); background: #10151a; border: 1px solid #33404d; border-radius: 8px; padding: 2px 8px; }
