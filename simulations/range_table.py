@@ -11,7 +11,7 @@
 구한다(둘 다 읽음으로 넓히거나 좁히고, 내 카드가 막는 콤보를 뺀다). 에퀴티는 simulations/equity.json(몬테카를로) 표다.
 상대 레인지를 고정하면 블러프가 끝없이 늘어나므로 균형으로 묶는다: 블러프 비율(블러프 ÷ 레이즈 콤보)은 받는 사람의
 팟 오즈(콜할 금액 ÷ 콜한 뒤 팟)까지만 두고, 그 안에서 EV가 높은 후보부터 채운다(마지막 핸드는 빈도를 섞는다).
-콜할 핸드가 따로 있고 블러프가 있으면 폴러라이즈드, 아니면 리니어다. 밸류의 가장 약한 쪽은 레이즈와 콜, 콜의 가장 약한 쪽은
+레인지 유형(리니어·머지드·폴러라이즈드·컨덴스드)은 range_shape가 핸드 강도 순서로 정한다. 밸류의 가장 약한 쪽은 레이즈와 콜, 콜의 가장 약한 쪽은
 콜과 폴드를 섞는다. 실현율·레이즈 크기·기준 표는 가정이고, 상대 레인지를 고정한 한 단계 계산이라 균형(내시) 해는 아니다.
 """
 
@@ -21,7 +21,7 @@ from functools import cache
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from bots.ranges import GRID, RANGES, chen, combos, parse, scale
+from bots.ranges import GRID, ORDER, RANGES, chen, combos, parse, scale
 from bots.styles import (BALANCED_REG, BASE_STYLES, DEPTHS, FISH, GLASS_CANNON, LAG, MANIAC, NIT, OPENER_GROUP, PUSH,
                          SEATS_FROM_BUTTON, SQUEEZE_PER_CALLER, STATION, TAG, TIGHT_PASSIVE, TRAITS, WHALE, Style,
                          combine, depth_label, stack_depth, style_range, vs_open_key)
@@ -41,7 +41,7 @@ ANTES = {"none": ("없음", lambda n, bb: 0.0), "bb": ("BB 앤티 (1BB)", lambda
 # 리바이는 첫 바이인 이후 횟수를 고른다. 0회는 무제한이다. 레인지에는 반영하지 않고 표시만 한다.
 BUY_INS = {"freezeout": ("프리즈아웃", []), "reentry": ("리엔트리", []), "rebuy": ("리바이", [1, 2, 3, 0])}
 # 레이즈 크기 정하는 방법(사람마다 다르다): 이름 → 화면 이름
-#   auto   오픈은 유효스택 구간의 open_bb(+림퍼당 1BB), 3벳은 IP 3배·OOP 4배(+콜러당 1배), 4벳부터 IP 2.2배·OOP 2.5배
+#   auto   오픈은 OPEN_BB(+림퍼당 1BB), 3벳은 IP 3배·OOP 4배(+콜러당 1배), 4벳부터 IP 2.2배·OOP 2.5배
 #   live   라이브 게임에서 자주 보이는 방법: 얼리 포지션 4.5배, 레이트 포지션(CO·BTN) 3.5배. 오픈과 3벳에 쓰고
 #          (림퍼·콜러당 1배 더), 4벳부터는 auto와 같다. 블라인드는 포지션이 없어 얼리로 친다(가정).
 #   mss    Mastering Small Stakes No-Limit Hold'em의 오픈: 지금 팟 + 3BB, 얼리(UTG~UTG+4)는 +1BB, 미들(LJ·HJ)은 +0.5BB.
@@ -51,7 +51,8 @@ BUY_INS = {"freezeout": ("프리즈아웃", []), "reentry": ("리엔트리", [])
 BRANDS = {p.stem: tomllib.loads(p.read_text()) for p in sorted(Path(__file__).with_name("brands").glob("*.toml"))}
 PLANNED_BRANDS = ["파이널 나인", "미믹", "야자수", "러너펍", "잭펍", "치즈펍"]  # 구조를 아직 넣지 않은 브랜드(목록에 '예정'으로만 보인다)
 SIZINGS = {"auto": "자동", "live": "라이브 4.5x/3.5x", "mss": "MSS 팟+3BB", "custom": "커스텀"}
-CUSTOM_DEFAULTS = {"open": 2.5, "three": 3.5, "four": 2.3}
+OPEN_BB = 2.0  # 자동 방법의 오픈 크기(BB). 봇이 게임에서 쓰는 open_bb(ranges.toml)와는 따로 둔다
+CUSTOM_DEFAULTS = {"open": OPEN_BB, "three": 3.5, "four": 2.3}
 ANTE_EXPONENT = 0.4  # 앤티로 커진 팟 비율에 이 지수를 씌운 만큼 오픈·디펜스를 넓힌다(가정)
 BASELINE = replace(TAG, name="BASELINE", label="기준")  # TAG는 모든 배율이 1이라 기준 레인지 그대로다
 # 상대 분류: 이름 → (화면 이름, 소속 성향). 레인지는 소속 성향을 필드 빈도(weight)로 가중 평균한다(분류는 가정).
@@ -157,14 +158,14 @@ class Table:
     acted: set | None = None
     folded: set | None = None
     called: dict | None = None  # 자리 → 콜할 때 받고 있던 레이즈 수(0이면 림프)
-    sizing: tuple = ("auto", 2.5, 3.5, 2.3)  # (방법, 커스텀 오픈 BB, 3벳 배수, 4벳 이후 배수)
+    sizing: tuple = ("auto", OPEN_BB, 3.5, 2.3)  # (방법, 커스텀 오픈 BB, 3벳 배수, 4벳 이후 배수)
     payouts: tuple = ()  # 매장 게임의 등수별 상금(바인권 매수). 있으면 올인 결정에 ICM을 쓴다
 
     def live(self, name):  # 아직 행동할 수 있는 자리(폴드·올인 아님)
         return name not in self.folded and self.bets[name] < self.total[name]
 
 
-def deal(seats: list[Seat], ante: str, sizing: tuple = ("auto", 2.5, 3.5, 2.3), payouts: tuple = ()) -> Table:
+def deal(seats: list[Seat], ante: str, sizing: tuple = ("auto", OPEN_BB, 3.5, 2.3), payouts: tuple = ()) -> Table:
     """블라인드와 앤티를 낸 처음 상태."""
     size = len(seats)
     antes = {s.name: min(s.stack, ANTES[ante][1](size, s.key == "BB")) for s in seats}
@@ -196,7 +197,7 @@ def raise_size(t: Table, actor: Seat, depth: str) -> float:
         elif method == "custom":
             to = open_bb + limpers
         else:
-            to = DEPTHS[depth]["open_bb"] + limpers
+            to = OPEN_BB + limpers
     else:
         last = next(s for s in t.seats if s.name == t.raisers[-1])
         ip = actor.index > last.index
@@ -372,6 +373,60 @@ def weight(hands, hero: str) -> float:
 def equity_vs(hero: str, hands) -> float:
     total = weight(hands, hero)
     return sum(live_combos(v, hero) * equity(hero, v) for v in hands) / total if total else 0.5
+
+
+# ── 레인지 유형 ─────────────────────────────────────────────────────────────
+# 이 자리가 폴드하지 않고 플레이하는 레인지(공격 + 수동)를 강한 핸드부터 세워, 그 안에서 한 액션 레인지(part)의 모양을 본다.
+# - 캡드: 맨 위 NUT_BAND(넛츠급)를 CAP_COVER보다 적게 담는다. 그중 중간에 몰려 있으면 컨덴스드, 아래면 약한 쪽.
+# - 리니어: 같은 크기의 맨 위 블록 밖 콤보가 LINEAR_OUT보다 적다(위에서부터 이어진다).
+# - 폴러라이즈드: 레인지 안에 거의 비운 구간(틈)이 part 크기의 GAP배 이상이고 그 아래에도 콤보가 있다(중간은 다른 액션).
+# - 머지드: 위에서부터 이어지지만 아래로 섞여 넓어진다(틈 없이).
+# 기준값은 가정이다.
+NUT_BAND = 0.15
+CAP_COVER = 0.25
+LINEAR_OUT = 0.15
+GAP, GAP_FILL = 0.5, 0.2  # 틈 = part가 GAP_FILL 이하로만 담은 핸드가 이어진 구간
+
+
+def range_shape(part: dict[str, float], active: dict[str, float], strength: dict[str, float]) -> str:
+    """part·active는 핸드 → 콤보 수(빈도를 곱한 것), strength는 핸드 → 강도."""
+    order = sorted((h for h in active if active[h] > 0), key=lambda h: -strength.get(h, 0.0))
+    total, size = sum(active[h] for h in order), sum(part.get(h, 0.0) for h in order)
+    if not total or not size:
+        return ""
+    begin, acc = {}, 0.0
+    for h in order:
+        begin[h] = acc / total
+        acc += active[h]
+    nut = [h for h in order if begin[h] < NUT_BAND]
+    cover = sum(part.get(h, 0.0) for h in nut) / sum(active[h] for h in nut)
+    if cover < CAP_COVER:
+        mean = sum(part.get(h, 0.0) * (begin[h] + active[h] / total / 2) for h in order) / size
+        return "컨덴스드(캡드)" if mean < 2 / 3 else "약한 쪽(캡드)"
+    block = size / total
+    if sum(part.get(h, 0.0) for h in order if begin[h] >= block) / size < LINEAR_OUT:
+        return "리니어"
+    last = max(i for i, h in enumerate(order) if part.get(h))  # part의 가장 약한 핸드까지에서 틈을 찾는다
+    best = run = 0.0
+    for h in order[:last]:
+        if part.get(h, 0.0) <= GAP_FILL * active[h]:
+            run += active[h]
+            best = max(best, run)
+        else:
+            run = 0.0
+    return "폴러라이즈드" if best >= GAP * size else "머지드"
+
+
+def shape_text(strategy: dict, whole: dict[str, float], strength: dict[str, float], aggr: str, passive: str,
+               bluff_share: int) -> str:
+    """'레이즈: 폴러라이즈드 (블러프 30%) · 콜: 컨덴스드(캡드)'. strategy는 핸드 → (공격, 수동) 빈도, whole은 들고 있는 콤보 수."""
+    active = {h: whole.get(h, 0.0) * (f[0] + f[1]) for h, f in strategy.items()}
+    parts = []
+    for k, word in ((0, aggr), (1, passive)):
+        shape = range_shape({h: whole.get(h, 0.0) * f[k] for h, f in strategy.items()}, active, strength)
+        if shape:
+            parts.append(f"{word}: {shape}" + (f" (블러프 {bluff_share}%)" if k == 0 and bluff_share else ""))
+    return " · ".join(parts)
 
 
 # ── ICM ────────────────────────────────────────────────────────────────────
@@ -789,7 +844,16 @@ def range_view(query: str) -> dict:
     def share(part, hands=None):  # 전체 1326콤보 가운데 그 액션의 비율(%)
         return sum(combos(h) * f[part] for h, f in strategy.items() if hands is None or (h in bluff) == hands)
     value_combos, bluff_combos = share(0, False), share(0, True)
-    shape = ("폴러라이즈드" if bluff_combos and share(1) else "리니어") if value_combos + bluff_combos else ""
+    # 레인지 유형: 이 자리가 지금 들고 있는 레인지를 차트의 핸드 강도 순서(ORDER)로 세운다.
+    # (상대 레인지 대비 에퀴티로 세우면 A5s 같은 블러프가 스몰 페어·수딧 커넥터보다 위에 와 보통 쓰는 분류와 어긋난다)
+    whole = {h: combos(h) * w for h, w in line_ranges(seats, ante, result["line"], depth_of, sizing, pay)[actor.name].items()}
+    strength = {h: -i for i, h in enumerate(ORDER)}
+    bluff_share = round(100 * bluff_combos / (value_combos + bluff_combos)) if bluff_combos else 0
+    shape = shape_text(strategy, whole, strength, raise_option["label"].split(" ")[0] if raise_option else "레이즈",
+                       next(o["label"] for o in acts if o["token"] == "c").split(" ")[0], bluff_share)
+    if shape:
+        details.append("레인지 유형: 폴드하지 않는 레인지를 차트의 핸드 강도 순서로 세워 본 모양"
+                       "(리니어·머지드·폴러라이즈드·컨덴스드, 캡드 = 넛츠급이 거의 없음)")
     result.update({
         "depth": depth, "depth_label": depth_label(BASELINE, depth), "effective": effective(table, actor),
         "spot": spot, "options": acts,
@@ -799,7 +863,7 @@ def range_view(query: str) -> dict:
                      for h, f in strategy.items() if f[0] or f[1]},
         "ev": {h: round(ev, 2) for h, ev in evs.items()},  # 블러프 후보(밸류·콜이 아닌 핸드)의 레이즈 EV(BB)
         "raise_pct": round(share(0) / 13.26), "call_pct": round(share(1) / 13.26),
-        "shape": shape, "bluff_share": round(100 * bluff_combos / (value_combos + bluff_combos)) if bluff_combos else 0,
+        "shape": shape, "bluff_share": bluff_share,
         "notes": notes, "details": details,
     })
     return result
@@ -925,7 +989,9 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
                    "best": o["to"] == recommended and bool(attacking)} for o in acts if o["kind"] == "aggr" and o["to"] in results],
         "raise_pct": round(100 * aggr_pct), "call_pct": round(100 * pass_pct),
         "bluff_share": round(100 * bluff_pct / aggr_pct) if aggr_pct else 0,
-        "shape": ("폴러라이즈드" if bluff_pct and pass_pct else "리니어") if aggr_pct else "",
+        "shape": shape_text(chosen["strategy"], weights, chosen["equity"],
+                            view_option["label"].split(" ")[0] if view_option else "벳", passive["label"].split(" ")[0],
+                            round(100 * bluff_pct / aggr_pct) if aggr_pct else 0),
         "notes": [], "details": [],
     })
     return out

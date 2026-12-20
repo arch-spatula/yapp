@@ -379,6 +379,8 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
         strategy = {h: (0.0, 1.0 if (passive[h] > 0 or not facing) else 0.0) for h in hands}
         results[None] = {"strategy": strategy, "bluff": set(), "ev": {h: (None, round(passive[h], 2)) for h in hands},
                          "total": sum(combos[h] * max(passive[h], 0) for h in hands) / max(sum(combos.values()), 1)}
+    for r in results.values():  # 레인지 유형 판정에 쓰는 핸드 강도(지금 상대 레인지들에 대한 에퀴티)
+        r["equity"] = now
     return results
 
 

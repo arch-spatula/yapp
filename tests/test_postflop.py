@@ -131,8 +131,8 @@ class PostflopViewTest(unittest.TestCase):
         self.assertNotIn("Js", data["assumed"])
 
     def test_view_and_custom(self):
-        data = range_view(FLOP + "&view=b6.5")
-        self.assertEqual(data["view"], "b6.5")
+        data = range_view(FLOP + "&view=b5.5")  # 팟(오픈 2 + 콜 2 + SB 0.5 + 앤티 1) 크기 벳
+        self.assertEqual(data["view"], "b5.5")
         data = range_view(FLOP + "&post=b5")  # 직접 넣은 벳 5
         self.assertEqual(data["post_history"][0]["label"], "벳 5")
         self.assertEqual(data["actor"], "CO")

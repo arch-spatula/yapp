@@ -115,7 +115,7 @@
 // hands는 차트에서 고른 핸드들(정확히 기억나지 않으면 여러 개)이고, 고르면 그 차례 자리가 그 핸드를 들고 있다고 본다(holds).
 // 고르지 않은 자리는 모른다고 보고 모델 레인지를 쓴다. board는 보드 다섯 칸('As', 'A?', '??', 빈 칸은 "").
 // sizing은 레이즈 크기 방법(auto·live·mss·custom), custom은 커스텀 값(오픈 BB, 3벳 배수, 4벳 이후 배수)이다.
-let pick = { brand: "", game: "", level: "", entries: "", size: 9, start: 100, ante: "bb", early: 0, buyin: "freezeout", times: "", sizing: "auto", custom: { open: 2.5, three: 3.5, four: 2.3 },
+let pick = { brand: "", game: "", level: "", entries: "", size: 9, start: 100, ante: "bb", early: 0, buyin: "freezeout", times: "", sizing: "auto", custom: { open: 2, three: 3.5, four: 2.3 },
              line: [], post: [], view: "", hands: [], suits: [], holds: {}, board: ["", "", "", "", ""], focus: "", stacks: {}, locks: {}, late: [] };
 // suits는 핸드를 하나 골랐을 때 무늬까지 정한 콤보('AhKh', 여러 개면 그중 하나). 비우면 무늬를 모른다고 본다.
 // post는 프리플랍 뒤 액션(x 체크, b<합계> 벳·레이즈, c 콜, f 폴드, a 올인), view는 차트에 볼 벳 크기(옵션 토큰)다.
@@ -179,7 +179,12 @@ async function load() {
   const held = pick.holds[owner()] || [];  // 차례인(또는 차트에 보이는) 자리가 들고 있다고 정한 핸드·콤보
   pick.suits = held.filter(isCombo);
   pick.hands = [...new Set(held.map(h => isCombo(h) ? comboClass(h) : h))];
+  // 다시 그리면 입력칸이 새로 만들어져 포커스가 풀린다(숫자 칸에서 위아래 키를 누를 때마다 바뀌므로 계속 누를 수 없다).
+  // 다시 그리기 전에 포커스가 있던 숫자 칸의 순서를 기억해, 다시 그린 뒤 같은 순서의 칸에 포커스를 돌려준다.
+  const numbers = () => [...document.querySelectorAll('input[type="number"]')];
+  const focused = numbers().indexOf(document.activeElement);
   render();
+  if (focused >= 0) numbers()[focused]?.focus();
 }
 function reset(changes) {
   Object.assign(pick, changes, { stacks: {} });
@@ -232,14 +237,14 @@ function render() {
     row("얼리칩", [numberInput(+data.early.toFixed(1), "80px", v => reset({ early: v })),
                  small(`BB ${data.early ? `(시작의 ${+(100 * data.early / data.start).toFixed(1)}%)` : "(0 = 없음)"}`)]),
     row("앤티", data.antes.map(a => button(a.label, a.name === data.ante, () => { pick.ante = a.name; load(); })))]),
-    // 레이즈 크기 방법. 자동은 유효스택 구간에 따라(오픈 2.5BB, 숏은 2BB) 정한다. 버튼에 마우스를 올리면 설명이 보인다.
+    // 레이즈 크기 방법. 자동은 오픈 2BB로 정한다. 버튼에 마우스를 올리면 설명이 보인다.
     row("레이즈 크기", data.sizings.map(m => Object.assign(button(m.label, m.name === data.sizing, () => { pick.sizing = m.name; load(); }),
-      { title: { auto: "오픈 2.5BB(숏 2BB) · 3벳 IP 3배·OOP 4배 · 4벳부터 2.2/2.5배",
+      { title: { auto: "오픈 2BB · 3벳 IP 3배·OOP 4배 · 4벳부터 2.2/2.5배",
                  live: "얼리(블라인드 포함) 4.5배, CO·BTN 3.5배. 오픈과 3벳에 쓰고 4벳부터는 자동과 같습니다.",
                  mss: "Mastering Small Stakes NLHE: 오픈 = 지금 팟 + 3BB, 얼리 +1BB, 미들 +0.5BB. 3벳부터는 자동과 같습니다.",
                  custom: "오픈(BB)·3벳 배수·4벳 이후 배수를 직접 넣습니다." }[m.name] }))),
     ...(data.sizing === "custom" ? [row("커스텀", [
-      numberInput(data.custom.open, "52px", v => { pick.custom.open = v || 2.5; load(); }), small("BB 오픈 ·"),
+      numberInput(data.custom.open, "52px", v => { pick.custom.open = v || 2; load(); }), small("BB 오픈 ·"),
       numberInput(data.custom.three, "52px", v => { pick.custom.three = v || 3.5; load(); }), small("x 3벳 ·"),
       numberInput(data.custom.four, "52px", v => { pick.custom.four = v || 2.3; load(); }), small("x 4벳 이후")])] : []),
     // 정책을 바꾸면 횟수를 비워 서버가 그 정책의 기본 횟수를 고르게 한다. 리바이 횟수는 첫 바이인 이후다.
@@ -268,7 +273,7 @@ function renderTree() {
     return [Object.assign(document.createElement("span"), { className: "arrow", textContent: "›" }), b];
   };
   const post = data.post_history || [];
-  line.replaceChildren(button("처음", false, () => go([])), ...data.history.flatMap((h, i) => chip(h, () => go(data.line.slice(0, i)))),
+  line.replaceChildren(button("처음", false, () => { pick.holds = {}; go([]); })  /* 처음으로 가면 모든 자리의 핸드도 지운다 */, ...data.history.flatMap((h, i) => chip(h, () => go(data.line.slice(0, i)))),
     ...post.flatMap((h, i) => [...(i === 0 || post[i - 1].street !== h.street  // 스트리트가 바뀌는 곳에 이름을 붙인다
       ? [Object.assign(document.createElement("span"), { className: "street-mark", textContent: h.street })] : []),
       ...chip(h, () => goPost(data.post.slice(0, i)))]));
@@ -400,13 +405,13 @@ function renderChart() {
                             v => { pick.view = v; load(); });
     const passive = data.options.find(o => o.kind === "passive").label.split(" ")[0];
     share.replaceChildren(...(data.bet_sizes.length ? [small("차트 크기:"), pickSize] : []), document.createTextNode(" · " + [`${data.raise_label.split(" ")[0]} ${data.raise_pct}%`,
-      `${passive} ${data.call_pct}%`, ...(data.shape ? [data.shape + (data.bluff_share ? ` (블러프 ${data.bluff_share}%)` : "")] : [])].join(" · ")));
+      `${passive} ${data.call_pct}%`, ...(data.shape ? [data.shape] : [])].join(" · ")));
     share.title = "핸드마다 EV로 정한 빈도입니다(솔버 아님). 상대는 내 벳 레인지에 대한 에퀴티가 팟 오즈 이상인 핸드로 계속하고(읽음으로 폭 조정), " +
       "다시 레이즈는 보지 않습니다. EV가 비슷하면 섞고, 블러프는 팟 오즈만큼까지 넣습니다. 실현율 IP 0.9·OOP 0.75(리버·올인 1). ★는 평균 EV가 가장 큰 크기입니다.";
   } else if (data.actor) {
     share.textContent = [`유효 ${+data.effective.toFixed(1)}BB (${data.depth_label})`, `레이즈 ${data.raise_pct}%`,
       ...(data.call_pct ? [`콜 ${data.call_pct}%`] : []),
-      ...(data.shape ? [data.shape + (data.bluff_share ? ` (블러프 ${data.bluff_share}%)` : "")] : []), ...data.notes].join(" · ");
+      ...(data.shape ? [data.shape] : []), ...data.notes].join(" · ");
     share.title = [...data.details, "밸류·콜은 기준 표(가정값), 블러프는 레이즈 EV가 0보다 큰 핸드입니다. 경계의 빈도 섞기는 가정입니다."].join("\n");
   } else {
     share.textContent = data.ranges ? `${data.focus}의 레인지 (이 줄에서 한 액션의 모델 빈도) · 칸이 진할수록 비중이 큽니다` : "";
@@ -554,7 +559,13 @@ function renderEditor() {
   const editor = document.createElement("div");
   editor.className = "editor";
   const h = document.createElement("h3");
-  h.append(`${seat.seat}번 · ${seat.name} · 스택`, numberInput(+seat.stack.toFixed(1), "70px", v => { pick.stacks[seat.name] = Math.max(1, v || data.start); load(); }), "BB",
+  // 매장 게임의 레벨을 골랐으면 칩 수로도 넣을 수 있다(그 레벨의 BB로 나눠 BB로 바꾼다)
+  const brand = data.brands.find(b => !b.planned && b.name === data.brand);
+  const game = brand && brand.games.find(g => g.name === data.game);
+  const bb = game ? game.levels[data.level - 1].bb : 0;
+  const setStack = v => { pick.stacks[seat.name] = Math.max(1, v || data.start); load(); };
+  h.append(`${seat.seat}번 · ${seat.name} · 스택`, numberInput(+seat.stack.toFixed(1), "70px", setStack), "BB",
+           ...(bb ? [Object.assign(numberInput(Math.round(seat.stack * bb), "90px", v => setStack(v / bb)), { step: 100 }), "칩"] : []),  // 위아래 키는 100칩씩
            button("시작 스택으로", false, () => { delete pick.stacks[seat.name]; load(); }));
   const items = [h];
   if (data.early) {

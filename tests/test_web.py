@@ -110,7 +110,7 @@ class RangeViewTest(unittest.TestCase):
                          (9, 100, "bb", "UTG", "오픈", []))
         self.assertEqual([s["label"] for s in data["sizes"]], ["헤즈업"] + [f"{n}인" for n in range(3, 12)])
         self.assertEqual({s["read"] for s in data["seats"]}, {"UNKNOWN"})  # 읽음이 없으면 언노운
-        self.assertEqual([o["label"] for o in data["options"]], ["폴드", "림프 1", "오픈 2.5", "올인 100"])
+        self.assertEqual([o["label"] for o in data["options"]], ["폴드", "림프 1", "오픈 2", "올인 100"])
         # 앤티 없이 모두 기준(균형)이면 기준 오픈 레인지 그대로다(9인 UTG = 11인 UTG+2).
         baseline = urlencode([("lock", f"{s['name']}:BASELINE") for s in data["seats"]])
         self.assertEqual(set(range_view("ante=none&" + baseline)["strategy"]), style_range(TAG, "open", "UTG+2"))
@@ -129,15 +129,15 @@ class RangeViewTest(unittest.TestCase):
         # UTG+1 오픈, LJ 3벳, HJ 콜드콜, BTN 올인 → SB 차례, 다시 올릴 수 없다.
         data = range_view("line=f,r,f,r,c,f,a")
         self.assertEqual([f"{h['seat']} {h['label']}" for h in data["history"]],
-                         ["UTG 폴드", "UTG+1 오픈 2.5", "UTG+2 폴드", "LJ 3벳 7.5", "HJ 콜 7.5", "CO 폴드", "BTN 4벳 올인 100"])
+                         ["UTG 폴드", "UTG+1 오픈 2", "UTG+2 폴드", "LJ 3벳 6", "HJ 콜 6", "CO 폴드", "BTN 4벳 올인 100"])
         self.assertEqual(data["actor"], "SB")
         self.assertEqual([o["token"] for o in data["options"]], ["f", "c"])
         self.assertTrue(data["spot"].endswith("올인"))
         self.assertFalse(any(f["raise"] for f in data["strategy"].values()))
-        # 4벳 뒤에는 5벳(100BB면 올인)이 있다.
+        # 4벳 뒤에는 5벳이 있다(오픈 2 → 3벳 6 → 4벳 13.2 → 5벳 33: 스택의 40%보다 작아 아직 올인이 아니다).
         data = range_view("line=f,r,f,r,f,f,f,f,f,r")
         self.assertEqual((data["actor"], data["spot"]), ("LJ", "4벳을 받음"))
-        self.assertEqual(data["raise_label"], "올인 100")
+        self.assertEqual(data["raise_label"], "5벳 33")
         # 딥스택이면 6벳까지 레이즈로 간다.
         data = range_view("start=500&line=f,r,f,r,f,f,f,f,f,r,r,r")
         self.assertEqual((data["actor"], data["spot"]), ("LJ", "6벳을 받음"))
@@ -162,7 +162,7 @@ class RangeViewTest(unittest.TestCase):
             self.assertLessEqual(data["bluff_share"], 40, line)  # 균형: 받는 사람의 팟 오즈까지만
             # 밸류·콜 핸드는 블러프 후보가 아니다.
             self.assertFalse(set(data["ev"]) & {h for h, f in data["strategy"].items() if not f["bluff"]})
-        self.assertEqual(range_view(TO_BTN)["shape"], "리니어")
+        self.assertEqual(range_view(TO_BTN)["shape"], "오픈: 리니어")
         self.assertEqual(range_view(TO_BTN)["ev"], {})  # 오픈은 기준 표만 쓴다
         # 경계는 빈도를 섞는다.
         self.assertTrue(any(0 < f["raise"] < 1 or 0 < f["call"] < 1 for f in range_view(CO_OPENS)["strategy"].values()))
@@ -206,7 +206,7 @@ class RangeViewTest(unittest.TestCase):
     def test_raise_sizing_methods(self):
         labels = lambda q: [o["label"] for o in range_view(q)["options"]]
         self.assertEqual(range_view("")["sizing"], "auto")
-        self.assertIn("오픈 2.5", labels(""))
+        self.assertIn("오픈 2", labels(""))
         # 라이브: 얼리 4.5배, 레이트(CO·BTN) 3.5배. 3벳도 같은 배수(블라인드는 얼리).
         self.assertIn("오픈 4.5", labels("sizing=live"))  # 9인 UTG
         self.assertIn("오픈 3.5", labels("sizing=live&line=f,f,f,f,f"))  # CO
@@ -220,7 +220,7 @@ class RangeViewTest(unittest.TestCase):
         self.assertIn("오픈 3", labels(q))
         self.assertIn("3벳 9", labels(q + "&line=f,f,f,f,f,r,f,f"))
         self.assertIn("4벳 18", labels(q + "&line=f,f,f,f,f,r,f,f,r"))
-        self.assertEqual(range_view("sizing=custom&c_open=abc")["custom"]["open"], 2.5)  # 숫자가 아니면 기본값
+        self.assertEqual(range_view("sizing=custom&c_open=abc")["custom"]["open"], 2.0)  # 숫자가 아니면 기본값
         self.assertEqual(range_view("sizing=nope")["sizing"], "auto")
 
     def test_held_hands_replace_ranges(self):
@@ -268,6 +268,19 @@ class RangeViewTest(unittest.TestCase):
         self.assertTrue(all(g["start_players"] == 4 for g in games.values()))
         sat = games["daily_satellite"]["levels"]
         self.assertTrue(all(l["ante"] == (l["bb"] if l["level"] >= 3 else 0) for l in sat))  # 레벨 3부터 BB 앤티
+
+    def test_range_shapes(self):
+        from simulations.range_table import range_shape
+        strength = {h: -i for i, h in enumerate("ABCDEFGHIJ")}  # A가 가장 강하다
+        active = dict.fromkeys("ABCDEFGHIJ", 1.0)
+        self.assertEqual(range_shape(dict.fromkeys("ABC", 1.0), active, strength), "리니어")
+        self.assertEqual(range_shape(dict.fromkeys("ABIJ", 1.0), active, strength), "폴러라이즈드")
+        self.assertEqual(range_shape(dict.fromkeys("ABDEF", 1.0), active, strength), "머지드")
+        self.assertEqual(range_shape(dict.fromkeys("DEFG", 1.0), active, strength), "컨덴스드(캡드)")
+        self.assertEqual(range_shape(dict.fromkeys("HIJ", 1.0), active, strength), "약한 쪽(캡드)")
+        self.assertEqual(range_shape({}, active, strength), "")
+        # BTN이 CO 오픈을 받으면: 3벳은 밸류 + A4s 같은 블러프(중간은 콜), 콜은 넛츠가 빠진 중간
+        self.assertEqual(range_view("line=f,f,f,f,f,r")["shape"], "3벳: 폴러라이즈드 (블러프 28%) · 콜: 컨덴스드(캡드)")
 
     def test_icm(self):
         from simulations.icm import icm
