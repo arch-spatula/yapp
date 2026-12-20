@@ -253,7 +253,10 @@ class RangeViewTest(unittest.TestCase):
         self.assertEqual(range_view("brand=headsup&game=daily&level=99")["level"], 1)  # 없는 레벨은 1
         self.assertEqual(range_view("brand=headsup&game=nope")["game"], "")
         self.assertEqual(range_view("game=daily")["game"], "")  # 브랜드를 고르지 않으면 게임도 없다
-        brands = {b["name"]: b for b in range_view("")["brands"]}
+        listed = range_view("")["brands"]
+        self.assertEqual([b["label"] for b in listed if b.get("planned")],
+                         [f"{n} (예정)" for n in ["파이널 나인", "미믹", "야자수", "러너펍", "잭펍", "치즈펍"]])
+        brands = {b["name"]: b for b in listed if not b.get("planned")}
         self.assertEqual(brands["headsup"]["label"], "헤즈업")
         games = {g["name"]: g for g in brands["headsup"]["games"]}
         self.assertEqual(len(games["daily"]["levels"]), 16)

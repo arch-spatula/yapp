@@ -49,6 +49,7 @@ BUY_INS = {"freezeout": ("프리즈아웃", []), "reentry": ("리엔트리", [])
 #   custom 오픈(BB)·3벳 배수·4벳 이후 배수를 직접 넣는다.
 # 브랜드(매장)별 토너먼트 구조(참고값): brands/<브랜드>.toml 하나가 브랜드 하나다.
 BRANDS = {p.stem: tomllib.loads(p.read_text()) for p in sorted(Path(__file__).with_name("brands").glob("*.toml"))}
+PLANNED_BRANDS = ["파이널 나인", "미믹", "야자수", "러너펍", "잭펍", "치즈펍"]  # 구조를 아직 넣지 않은 브랜드(목록에 '예정'으로만 보인다)
 SIZINGS = {"auto": "자동", "live": "라이브 4.5x/3.5x", "mss": "MSS 팟+3BB", "custom": "커스텀"}
 CUSTOM_DEFAULTS = {"open": 2.5, "three": 3.5, "four": 2.3}
 ANTE_EXPONENT = 0.4  # 앤티로 커진 팟 비율에 이 지수를 씌운 만큼 오픈·디펜스를 넓힌다(가정)
@@ -829,7 +830,8 @@ def suited(slots: list[str], dead: set[str] = frozenset()) -> list[str]:
 
 def brand_list() -> list[dict]:
     """페이지에 줄 브랜드 → 게임 목록: 게임마다 바이인, 칩, 레벨(SB/BB/앤티), 상금 문구."""
-    return [{"name": key, "label": b["name"], "games": game_list(b)} for key, b in BRANDS.items()]
+    return ([{"name": key, "label": b["name"], "games": game_list(b)} for key, b in BRANDS.items()]
+            + [{"name": "", "label": f"{name} (예정)", "games": [], "planned": True} for name in PLANNED_BRANDS])
 
 
 def game_list(brand: dict) -> list[dict]:
