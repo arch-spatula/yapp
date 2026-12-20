@@ -1,0 +1,81 @@
+"""손으로 짠 3판으로 지표 계산을 검증한다.
+
+좌석은 4명: A(SB), B(BB), C(CO), D(BTN). 블라인드 100/200, 스택 20,000.
+  1판: C 오픈 600 → D 3벳 1800 → A, B 폴드 → C 폴드
+  2판: C 폴드, D 림프, A 컴플리트, B 체크 → 플랍 A 체크, B 베팅 300, D 콜, A 폴드
+       → 턴·리버 체크 → 쇼다운에서 D(AA) 승
+  3판: C 오픈 500 → D, A 폴드, B 콜 → 플랍 B 체크, C C벳 600, B 폴드
+"""
+
+import unittest
+
+from pokerkit import HandHistory
+
+from analysis.leaks import analyze
+from simulations.hand import chip_divmod
+
+HEADER = """variant = 'NT'
+ante_trimming_status = false
+antes = [0, 0, 0, 0]
+blinds_or_straddles = [100, 200, 0, 0]
+min_bet = 200
+starting_stacks = [20000, 20000, 20000, 20000]
+players = ['A', 'B', 'C', 'D']
+"""
+DEAL = "'d dh p1 2c3d', 'd dh p2 4h5s', 'd dh p3 7c8d', 'd dh p4 AsAh', "
+HANDS = [
+    "'p3 cbr 600', 'p4 cbr 1800', 'p1 f', 'p2 f', 'p3 f'",
+    "'p3 f', 'p4 cc', 'p1 cc', 'p2 cc', 'd db KcQd9h', 'p1 cc', 'p2 cbr 300', 'p4 cc', 'p1 f', "
+    "'d db 2s', 'p2 cc', 'p4 cc', 'd db Th', 'p2 cc', 'p4 cc', 'p2 sm 4h5s', 'p4 sm AsAh'",
+    "'p3 cbr 500', 'p4 f', 'p1 f', 'p2 cc', 'd db KcQd9h', 'p2 cc', 'p3 cbr 600', 'p2 f'",
+]
+
+
+def hand(actions: str) -> HandHistory:
+    return HandHistory.loads(HEADER + f"actions = [{DEAL}{actions}]\n", divmod=chip_divmod)
+
+
+class LeakStatsTest(unittest.TestCase):
+    def setUp(self):
+        self.stats = analyze([hand(a) for a in HANDS])
+
+    def assertCounts(self, player, stat, opportunities, hits):
+        self.assertEqual(self.stats[player].counts[stat], [opportunities, hits], f"{player} {stat}")
+
+    def test_preflop(self):
+        for player, vpip, pfr in [("A", 1, 0), ("B", 1, 0), ("C", 2, 2), ("D", 2, 1)]:
+            self.assertCounts(player, "VPIP", 3, vpip)
+            self.assertCounts(player, "PFR", 3, pfr)
+        self.assertCounts("C", "VPIP@CO", 3, 2)
+        self.assertCounts("B", "VPIP@BB", 3, 1)  # 2판 체크는 VPIP가 아니다
+
+    def test_three_bet(self):
+        self.assertCounts("D", "3벳", 2, 1)  # 1판 3벳, 3판 폴드
+        self.assertCounts("A", "3벳", 1, 0)  # 1판은 레이즈 두 번을 마주해 기회가 아니다
+        self.assertCounts("B", "3벳", 1, 0)
+        self.assertCounts("C", "3벳에 폴드", 1, 1)
+
+    def test_cbet(self):
+        self.assertCounts("C", "C벳", 1, 1)
+        self.assertCounts("B", "C벳에 폴드", 1, 1)
+        self.assertCounts("B", "C벳", 0, 0)  # 2판은 프리플랍 레이즈가 없어 C벳이 아니다
+
+    def test_showdown_and_aggression(self):
+        self.assertCounts("A", "WTSD", 1, 0)
+        self.assertCounts("B", "WTSD", 2, 1)
+        self.assertCounts("C", "WTSD", 1, 0)
+        self.assertCounts("D", "WTSD", 1, 1)
+        self.assertCounts("D", "W$SD", 1, 1)
+        self.assertCounts("B", "W$SD", 1, 0)
+        self.assertEqual((self.stats["B"].aggressive, self.stats["B"].calls), (1, 0))
+        self.assertEqual((self.stats["D"].aggressive, self.stats["D"].calls), (0, 1))
+
+    def test_results_sum_to_zero(self):
+        self.assertAlmostEqual(sum(s.net_bb for s in self.stats.values()), 0)
+        # 1판: A 100 + B 200 + C 600 = +900
+        # 2판: 팟 1,200(프리플랍 600 + 플랍 300·300) 중 D가 낸 500을 빼면 +700
+        self.assertEqual(self.stats["D"].net_bb, (900 + 700) / 200)
+
+
+if __name__ == "__main__":
+    unittest.main()
