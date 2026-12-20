@@ -2,11 +2,10 @@
 
 import argparse
 import random
-from pathlib import Path
 
 from pokerkit import HandHistory
 
-from simulations.hand import play_hand
+from simulations.hand import play_hand, record_path
 from simulations.human import HumanPlayer
 from simulations.tournament import load_structure, make_bots
 
@@ -64,7 +63,7 @@ if __name__ == "__main__":
     try:
         net = run_cash(structure, bots, args.hands, rng, record=histories)
     finally:
-        path = Path("records") / f"{Path(args.structure).stem}-{args.seed}.phhs"
+        path = record_path(args.structure, args.seed)
         path.parent.mkdir(exist_ok=True)
         with path.open("wb") as fp:
             HandHistory.dump_all(histories, fp)

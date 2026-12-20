@@ -9,12 +9,11 @@ import math
 import random
 import tomllib
 from dataclasses import dataclass
-from pathlib import Path
 
 from pokerkit import HandHistory
 
-from bots.styles import STYLES, StyleBot
-from simulations.hand import CHIP_UNIT, play_hand
+from bots.styles import StyleBot, random_style
+from simulations.hand import CHIP_UNIT, play_hand, record_path
 from simulations.human import HumanPlayer
 
 MINUTES_PER_HAND = 2
@@ -232,12 +231,12 @@ def run_tournament(structure: dict, bots: dict, rng: random.Random, record: list
 
 
 def make_bots(count: int, rng: random.Random) -> dict:
-    """성향을 필드 빈도(Style.weight)대로 무작위로 뽑는다. 모든 성향이 매번 나오지는 않는다.
+    """성향을 필드 빈도대로 무작위로 뽑는다(random_style). 모든 성향이 매번 나오지는 않는다.
 
     이름은 동물 이모지와 이름('🦊여우' 등)을 무작위로 붙이고 성향은 드러내지 않는다.
     성향은 플레이어가 관찰해서 붙인다. 실제 성향은 bot.style로 알 수 있다.
     """
-    styles = rng.choices(STYLES, weights=[s.weight for s in STYLES], k=count)
+    styles = [random_style(rng) for _ in range(count)]
     names = rng.sample(ANIMALS, count)
     return {name: StyleBot(style, rng) for name, style in zip(names, styles)}
 
@@ -260,7 +259,7 @@ if __name__ == "__main__":
     try:
         result = run_tournament(structure, bots, rng, record=hands)
     finally:
-        path = Path("records") / f"{Path(args.structure).stem}-{args.seed}.phhs"
+        path = record_path(args.structure, args.seed)
         path.parent.mkdir(exist_ok=True)
         with path.open("wb") as fp:
             HandHistory.dump_all(hands, fp)

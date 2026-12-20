@@ -1,0 +1,180 @@
+# 기준 프리플랍 레인지(6~11인, 100BB 안팎, TAG 기준).
+# 솔버 결과가 아니라 포커 책과 교육 자료에서 흔히 보이는 레인지 모양을 참고해 정한 가정값이다.
+# 성향별로는 bots/styles.py의 배율로 넓히거나 좁힌다. 표로 보려면: just ranges
+
+# 아무도 들어오지 않았을 때 오픈 레이즈. 뒤에 남은 사람 수(버튼까지 거리)가 같으면 같은 레인지를 쓴다.
+# 키는 11인 테이블의 자리 이름이다. 9인 UTG는 11인 UTG+2, 10인 UTG는 11인 UTG+1, 6인 UTG는 LJ와 같다.
+[open]
+UTG = "77+, ATs+, KJs+, QJs, AQo+"
+"UTG+1" = "66+, ATs+, KTs+, QTs+, JTs, AJo+, KQo"
+"UTG+2" = "66+, A9s+, KTs+, QTs+, JTs, T9s, AJo+, KQo"
+"UTG+3" = "55+, A8s+, KTs+, QTs+, JTs, T9s, AJo+, KQo"
+"UTG+4" = "55+, A5s+, K9s+, Q9s+, J9s+, T9s, 98s, ATo+, KJo+"
+LJ = "44+, A2s+, K9s+, Q9s+, J9s+, T8s+, 98s, 87s, ATo+, KJo+, QJo"
+HJ = "33+, A2s+, K8s+, Q9s+, J8s+, T8s+, 97s+, 87s, 76s, A9o+, KTo+, QTo+, JTo"
+CO = "22+, A2s+, K6s+, Q8s+, J8s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A8o+, A5o, KTo+, QTo+, JTo"
+BTN = "22+, A2s+, K2s+, Q5s+, J7s+, T7s+, 96s+, 85s+, 74s+, 64s+, 53s+, 43s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o"
+SB = "22+, A2s+, K5s+, Q8s+, J8s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, A7o+, A5o, KTo+, QTo+, JTo"
+"BTN/SB" = "22+, A2s+, K2s+, Q2s+, J4s+, T6s+, 96s+, 85s+, 74s+, 63s+, 53s+, 43s, A2o+, K5o+, Q8o+, J8o+, T8o+, 97o+, 87o"
+
+# bluff는 raise 가운데 밸류가 아닌 핸드(봇이 블러프로 올리는 핸드)다. 봇은 쓰지 않는다. 레인지 표 페이지는 이 핸드를
+# 밸류에서 빼고, 밸류·콜이 아닌 모든 핸드의 레이즈 EV를 계산해 0보다 큰 핸드만 블러프로 올린다(simulations/range_table.py).
+# 오픈 레이즈를 한 번 받았을 때: raise는 3벳, call은 콜.
+# 키는 [vs_open.<오픈한 자리>.<내 자리>]다. 오픈한 자리: EP(LJ보다 앞), MP(LJ·HJ), CO, BTN, SB(헤즈업 버튼 포함).
+# 내 자리: IP(오픈한 사람 뒤에서 콜드콜, 블라인드 제외), SB, BB. 앞자리 오픈일수록 강한 레인지라 더 타이트하게 받고,
+# 뒷자리 오픈(스틸)일수록 3벳(블러프 포함)과 BB 디펜스가 넓어진다. SB는 BB가 뒤에 남아 있어 콜보다 3벳 위주다.
+[vs_open.EP.IP]
+raise = "QQ+, AKs, AKo, A5s"
+bluff = "A5s"
+call = "JJ-77, AQs-AJs, KQs, KJs, QJs, JTs, T9s, AQo"
+
+[vs_open.EP.SB]
+raise = "QQ+, AKs, AKo, A5s"
+bluff = "A5s"
+call = "JJ-99, AQs-AJs, KQs, AQo"
+
+[vs_open.EP.BB]
+raise = "QQ+, AKs, AKo"
+call = "JJ-22, AQs-A2s, KTs+, QTs+, J9s+, T9s, 98s, 87s, 76s, 65s, AQo-AJo, KQo"
+
+[vs_open.MP.IP]
+raise = "JJ+, AQs+, AKo, KQs, A5s-A4s"
+bluff = "A5s-A4s"
+call = "TT-66, AJs-ATs, KJs-KTs, QJs-QTs, JTs, T9s, 98s, AQo, KQo"
+
+[vs_open.MP.SB]
+raise = "JJ+, AQs+, AKo, KQs, A5s-A4s"
+bluff = "A5s-A4s"
+call = "TT-88, AJs, KJs, QJs, AQo"
+
+[vs_open.MP.BB]
+raise = "JJ+, AQs+, AKo, A5s-A4s"
+bluff = "A5s-A4s"
+call = "TT-22, AJs-A2s, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 76s, 65s, 54s, AQo-ATo, KJo+, QJo"
+
+[vs_open.CO.IP]
+raise = "TT+, AJs+, KQs, AQo+, A5s-A3s, 76s, 65s"
+bluff = "A5s-A3s, 76s, 65s"
+call = "99-22, ATs-A6s, KJs-KTs, QJs-QTs, JTs, T9s, 98s, 87s, AJo-ATo, KQo-KJo"
+
+[vs_open.CO.SB]
+raise = "TT+, ATs+, KJs+, QJs, AJo+, KQo, A5s-A2s"
+bluff = "A5s-A2s"
+call = "99-77, KTs, QTs, JTs, T9s"
+
+[vs_open.CO.BB]
+raise = "TT+, AJs+, KQs, AQo+, A5s-A3s"
+bluff = "A5s-A3s"
+call = "99-22, ATs-A2s, K6s+, Q8s+, J8s+, T7s+, 96s+, 86s+, 75s+, 64s+, 54s, AJo-A8o, KTo+, QTo+, JTo"
+
+[vs_open.BTN.SB]
+raise = "99+, A8s+, KTs+, QTs+, JTs, ATo+, KJo+, A5s-A2s, 76s, 65s"
+bluff = "A5s-A2s, 76s, 65s"
+call = "88-66, T9s, 98s"
+
+[vs_open.BTN.BB]
+raise = "99+, ATs+, KJs+, QJs, AJo+, KQo, A5s-A2s, 76s, 65s"
+bluff = "A5s-A2s, 76s, 65s"
+call = "88-22, A9s-A6s, K2s+, Q4s+, J6s+, T6s+, 95s+, 85s+, 74s+, 63s+, 53s+, 43s, ATo-A2o, K8o+, Q9o+, J9o+, T8o+, 98o, 87o"
+
+[vs_open.SB.BB]
+raise = "88+, A8s+, KTs+, QJs, ATo+, KJo+, A5s-A2s, 76s, 65s"
+bluff = "A5s-A2s, 76s, 65s"
+call = "77-22, A7s-A6s, K2s+, Q2s+, J5s+, T6s+, 96s+, 85s+, 74s+, 63s+, 53s+, 43s, A9o-A2o, K5o+, Q8o+, J8o+, T8o+, 97o+, 87o, 76o"
+
+# 오픈 + 콜러가 있을 때 3벳(스퀴즈). 키는 오픈한 자리: EP, MP, LATE(CO·BTN·SB).
+# 콜러가 한 명 늘 때마다 bots/styles.py의 SQUEEZE_PER_CALLER배로 좁힌다.
+[squeeze.EP]
+raise = "QQ+, AKs, AKo"
+
+[squeeze.MP]
+raise = "JJ+, AQs+, AKo, A5s"
+bluff = "A5s"
+
+[squeeze.LATE]
+raise = "TT+, AJs+, KQs, AQo+, A5s-A4s"
+bluff = "A5s-A4s"
+
+# 3벳을 받았을 때: raise는 4벳, call은 콜. 키는 3벳한 사람 대비 내 포지션(IP: 포스트플랍에 나중에 행동).
+# 포지션이 없으면(OOP) 플랍을 불리하게 치르므로 콜을 좁히고 4벳·폴드 위주로 한다.
+[vs_3bet.IP]
+raise = "QQ+, AKs, AKo, A5s"
+bluff = "A5s"
+call = "JJ-66, AQs-ATs, KQs, KJs, QJs, JTs, T9s, 98s, AQo"
+
+[vs_3bet.OOP]
+raise = "QQ+, AKs, AKo, A5s-A4s"
+bluff = "A5s-A4s"
+call = "JJ-99, AQs-AJs, KQs, AQo"
+
+# 4벳 이상을 받았을 때: raise는 올인, call은 콜.
+[vs_4bet]
+raise = "QQ+, AKs, AKo"
+call = "JJ, AQs"
+
+# 레인지 표 페이지의 프리플랍 트리에서만 쓰는 4벳 이후 레인지(봇은 쓰지 않는다). raise는 다음 레이즈(크면 올인)의 밸류,
+# call은 콜이다. cold는 아직 팟에 돈을 넣지 않고(콜드) 레이즈를 받았을 때다. 100BB 안팎에서는 5벳부터 대개 올인이다.
+# 블러프는 여기 적지 않는다. 페이지가 상대 레인지와 에퀴티로 레이즈 EV를 계산해 0보다 큰 핸드만 블러프로 올린다.
+[tree.cold_4bet]  # 오픈과 3벳을 앞에서 받았을 때: 콜드 4벳 또는 콜드콜
+raise = "QQ+, AKs, AKo"
+call = "JJ, AQs"
+[tree.vs_4bet]  # 내가 3벳했는데 4벳을 받았을 때: 5벳(대개 올인) 또는 콜
+raise = "QQ+, AKs, AKo"
+call = "JJ, TT, AQs, KQs"
+[tree.vs_5bet]  # 내가 4벳했는데 5벳을 받았을 때: 6벳(올인) 또는 콜
+raise = "KK+"
+call = "QQ, JJ, AKs, AKo"
+[tree.vs_6bet]  # 내가 5벳했는데 6벳 이상을 받았을 때: 팟이 커서 거의 콜이다
+raise = "AA"
+call = "KK, QQ, AKs, AKo"
+[tree.cold_5bet]  # 4벳 이상을 콜드로 받았을 때: 아주 강한 핸드만
+raise = "KK+, AKs"
+call = "QQ"
+
+# 림퍼만 있을 때: raise는 아이솔레이션, call은 따라 림프(아래 limp 레인지를 쓰는 성향만).
+[limpers]
+raise = "77+, A9s+, KTs+, QJs, AJo+, KQo"
+
+# 레크리에이션 플레이어가 레이즈 대신 림프하는 레인지. TAG 같은 성향은 쓰지 않는다(limp_scale = 0).
+[limp]
+call = "22+, A2s+, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 75s+, 64s+, 54s, A9o+, KTo+, QTo+, JTo"
+
+# 숏스택(push_bb 이하): push는 아무도 레이즈하지 않았을 때 올인, call은 레이즈를 받았을 때 올인·콜.
+[short]
+push = "22+, A2s+, K8s+, Q9s+, J9s+, T9s, A7o+, KTo+, QJo"
+call = "77+, ATs+, KQs, AJo+"
+
+# 유효스택 구간. 유효스택 = 내 스택과, 아직 폴드하지 않은 상대 중 가장 큰 스택 가운데 작은 쪽(BB 단위).
+# 미들(40~100BB)이 위 기준 레인지 그대로이고, 다른 구간은 성향 배율에 아래 배율을 곱한다(가정값).
+# open_bb는 오픈 레이즈 크기(BB). 라이브 토너먼트(BB 앤티)에서 흔한 2~2.5BB로 둔다. 성향의 push_bb 이하는 푸시폴드 구간이라 [short] 레인지만 쓴다.
+[depth.very_deep]  # 딥스택 경기: 셋·수딧 커넥터의 임플라이드 오즈가 더 커서 콜이 더 넓고, 3벳·4벳은 더 좁다. 500BB 넘게도 이 구간이다.
+label = "초딥 200~500BB"
+min_bb = 200
+open = 1.05
+call = 1.4
+raise = 0.85
+open_bb = 2.5
+
+[depth.deep]  # 임플라이드 오즈가 커서 콜이 넓어지고, 3벳·4벳은 조금 좁아진다
+label = "딥 100~200BB"
+min_bb = 100
+open = 1.0
+call = 1.25
+raise = 0.9
+open_bb = 2.5
+
+[depth.mid]
+label = "미들 40~100BB"
+min_bb = 40
+open = 1.0
+call = 1.0
+raise = 1.0
+open_bb = 2.5
+
+[depth.short]  # 스택이 얕아 플랫 콜보다 3벳이 낫고, 오픈은 작게 한다
+label = "숏 40BB 미만"
+min_bb = 0
+open = 0.9
+call = 0.6
+raise = 1.15
+open_bb = 2

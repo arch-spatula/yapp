@@ -58,9 +58,11 @@
   .editor .chips button { padding: 6px 10px; font-size: 13px; }
   .editor .chips.rare { border-top: 1px dashed #2a333d; padding-top: 8px; }
   .editor .chips button.more { background: none; color: var(--muted); }
+  .editor .chips button.on { background: #2b6cb0; color: #fff; }
   .editor input { width: 100%; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid #33404d; background: #1d232b; color: var(--text); margin-bottom: 8px; }
   .editor .row { display: flex; gap: 6px; }
   .hint { font-size: 12px; color: var(--muted); margin: 0 0 12px; }
+  .hint a { color: #9fd4ff; }
   .done { display: flex; gap: 32px; flex-basis: 100%; flex-wrap: wrap; }
   .done h3 { margin: 0 0 6px; font-size: 14px; color: var(--muted); }
   .reveal { border-collapse: collapse; font-size: 14px; }
@@ -68,6 +70,7 @@
   .reveal th { color: var(--muted); font-weight: 500; }
   .reveal .hit { color: #6fdc8c; }
   .reveal .miss { color: #ff7b7b; }
+  .reveal .partial { color: #f2c94c; }
 </style>
 </head>
 <body>
@@ -76,13 +79,16 @@
   <div class="stage" id="stage"><div class="table"><div class="center"><div class="board" id="board"></div><div class="pot" id="pot"></div></div></div></div>
   <div class="controls" id="controls"></div>
 </main>
-<aside><div id="editor"></div><p class="hint">좌석을 누르면 관찰한 성향을 라벨로 붙일 수 있습니다.</p><h2>이번 판 진행</h2><ol id="log"></ol></aside>
+<aside><p class="hint"><a href="/ranges" target="_blank">레인지 표 ↗</a></p><div id="editor"></div><p class="hint">좌석을 누르면 관찰한 성향을 라벨로 붙일 수 있습니다.</p><h2>이번 판 진행</h2><ol id="log"></ol></aside>
 <script>
 const SUITS = { s: "♠", h: "♥", d: "♦", c: "♣" };
 let view = { version: -1 };
 let pending = false;
 let editing = null;  // 라벨을 편집 중인 플레이어 이름
 let showRare = false;  // 라벨 편집에서 기타 성향을 펼쳤는지
+let draft = "";  // 편집 중인 라벨. 성향 여러 개는 " + "로 잇는다(예: "피쉬 + 드로우 체이서").
+const JOIN = " + ";
+const splitLabel = text => text.split("+").map(part => part.trim()).filter(Boolean);
 
 function card(code, small) {
   const el = document.createElement("div");
@@ -135,7 +141,7 @@ function render() {
       tag.className = "label" + (label ? "" : " empty");
       tag.textContent = label || "+ 라벨";
       box.append(tag);
-      box.onclick = () => { editing = s.name; showRare = false; render(); };
+      box.onclick = () => { editing = s.name; draft = label || ""; showRare = false; render(); };
     }
     el.append(cards, box);
     stage.append(el);
@@ -222,11 +228,12 @@ function renderControls() {
 }
 
 function revealTable() {
-  // 내가 붙인 라벨과 실제 성향 비교. 빠른 라벨과 같으면 맞힘, 다른 빠른 라벨이면 틀림, 직접 쓴 메모는 판정하지 않는다.
+  // 내가 붙인 라벨과 실제 성향 비교. 빠른 라벨만 판정하고 직접 쓴 메모는 판정하지 않는다.
+  // 실제 성향(기본 성향 + 습관)과 정확히 같으면 맞힘, 하나라도 겹치면 부분, 겹치지 않으면 틀림.
   const wrap = document.createElement("div");
   const labels = view.labels || {};
   const rows = Object.entries(view.actual || {}).sort(([a], [b]) => a.localeCompare(b, "ko", { numeric: true }));
-  let judged = 0, hits = 0;
+  let judged = 0, hits = 0, partials = 0;
   const table = document.createElement("table");
   table.className = "reveal";
   table.innerHTML = "<tr><th>플레이어</th><th>내 라벨</th><th>실제 성향</th><th></th></tr>";
@@ -234,9 +241,14 @@ function revealTable() {
     const label = labels[name] || "";
     const actual = style;
     let mark = "", cls = "";
-    if ((view.styles || []).includes(label)) {
+    const guessed = splitLabel(label).filter(part => (view.styles || []).includes(part));
+    const real = splitLabel(actual);
+    if (guessed.length) {
       judged++;
-      if (label === actual) { hits++; mark = "맞힘"; cls = "hit"; } else { mark = "틀림"; cls = "miss"; }
+      const right = guessed.filter(part => real.includes(part)).length;
+      if (right === guessed.length && right === real.length) { hits++; mark = "맞힘"; cls = "hit"; }
+      else if (right) { partials++; mark = "부분"; cls = "partial"; }
+      else { mark = "틀림"; cls = "miss"; }
     }
     const tr = document.createElement("tr");
     [name, label || "—", actual, mark].forEach((text, i) => {
@@ -245,7 +257,7 @@ function revealTable() {
     table.append(tr);
   });
   const h = document.createElement("h3");
-  h.textContent = `라벨 비교 · 판정 ${judged}명 중 ${hits}명 맞힘`;
+  h.textContent = `라벨 비교 · 판정 ${judged}명 중 ${hits}명 맞힘` + (partials ? ` · 부분 ${partials}명` : "");
   wrap.append(h, table);
   return wrap;
 }
@@ -254,19 +266,23 @@ function renderEditor() {
   const box = document.getElementById("editor");
   if (!editing) { box.replaceChildren(); box.className = ""; return; }
   box.className = "editor";
-  const current = (view.labels || {})[editing] || "";
-  box.innerHTML = `<h3>${editing} 라벨</h3>`;
-  // 주요 성향은 바로, 드물게 만나는 성향은 "기타 성향"을 눌러야 보인다.
+  box.innerHTML = `<h3>${editing} 라벨 <small>(여러 개 고를 수 있음)</small></h3>`;
+  // 주요 성향은 바로, 드물게 만나는 성향은 "기타 성향"을 눌러야 보인다. 누르면 라벨에 넣거나 뺀다.
+  const parts = splitLabel(draft);
   const major = view.major_styles || [];
   const rare = (view.styles || []).filter(label => !major.includes(label));
-  if (rare.includes(current)) showRare = true;
+  if (parts.some(part => rare.includes(part))) showRare = true;
   const chipRow = (labels, cls) => {
     const row = document.createElement("div");
     row.className = cls;
     labels.forEach(label => {
       const b = document.createElement("button");
       b.textContent = label;
-      b.onclick = () => saveLabel(editing, label);
+      if (parts.includes(label)) b.className = "on";
+      b.onclick = () => {
+        draft = (parts.includes(label) ? parts.filter(part => part !== label) : [...parts, label]).join(JOIN);
+        renderEditor();
+      };
       row.append(b);
     });
     return row;
@@ -277,7 +293,8 @@ function renderEditor() {
   more.textContent = showRare ? "기타 성향 ▾" : "기타 성향 ▸";
   more.onclick = () => { showRare = !showRare; renderEditor(); };
   chips.append(more);
-  const input = Object.assign(document.createElement("input"), { value: current, placeholder: "직접 입력 (예: 3벳 자주, 리버 블러프)", id: "label-input" });
+  const input = Object.assign(document.createElement("input"), { value: draft, placeholder: "직접 입력 (예: 3벳 자주, 리버 블러프)", id: "label-input" });
+  input.oninput = () => { draft = input.value; };
   input.onkeydown = e => { if (e.key === "Enter") saveLabel(editing, input.value); if (e.key === "Escape") closeEditor(); };
   const row = document.createElement("div");
   row.className = "row";

@@ -3,7 +3,7 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
-from bots.styles import STYLES, chen_score
+from bots.styles import BASE_STYLES, CONFLICTS, MAX_TRAITS, TRAITS, chen_score
 from pokerkit import Card
 from simulations.cash import run_cash
 from simulations.hand import CHIP_UNIT
@@ -33,15 +33,29 @@ class MakeBotsTest(unittest.TestCase):
     def test_names_hide_styles(self):
         bots = make_bots(35, random.Random(0))  # 4테이블(36명)에서 나를 뺀 수
         self.assertEqual(len(set(bots)), 35)
-        words = [w for s in STYLES for w in (s.name, s.label)]
+        words = [w for s in BASE_STYLES + TRAITS for w in (s.name, s.label)]
         self.assertFalse(any(w in name for name in bots for w in words))
 
-    def test_styles_follow_field_weights(self):
-        counts = Counter(bot.style.name for seed in range(400) for bot in make_bots(9, random.Random(seed)).values())
-        total = sum(counts.values())
-        weights = {s.name: s.weight / sum(x.weight for x in STYLES) for s in STYLES}
+    def test_base_styles_follow_field_weights(self):
+        bots = [bot for seed in range(400) for bot in make_bots(9, random.Random(seed)).values()]
+        counts = Counter(bot.style.name.split("+")[0] for bot in bots)
+        weights = {s.name: s.weight / sum(x.weight for x in BASE_STYLES) for s in BASE_STYLES}
         for name, weight in weights.items():
-            self.assertAlmostEqual(counts[name] / total, weight, delta=0.02, msg=name)
+            self.assertAlmostEqual(counts[name] / len(bots), weight, delta=0.02, msg=name)
+
+    def test_traits_fit_base_and_do_not_conflict(self):
+        bots = [bot for seed in range(400) for bot in make_bots(9, random.Random(seed)).values()]
+        by_name = {t.name: t for t in TRAITS}
+        trait_counts = Counter()
+        for bot in bots:
+            base_name, *trait_names = bot.style.name.split("+")
+            base = next(s for s in BASE_STYLES if s.name == base_name)
+            traits = [by_name[n] for n in trait_names]
+            self.assertLessEqual(len(traits), MAX_TRAITS)
+            self.assertTrue(all(base in t.fits for t in traits), bot.style.name)
+            self.assertFalse(any(frozenset({a, b}) in CONFLICTS for a in traits for b in traits), bot.style.name)
+            trait_counts[len(traits)] += 1
+        self.assertTrue(trait_counts[0] and trait_counts[1] and trait_counts[2])  # 습관 없는 봇도, 둘 붙은 봇도 있다
 
 
 class LevelTest(unittest.TestCase):

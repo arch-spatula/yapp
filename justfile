@@ -9,3 +9,7 @@ play structure="pub-guide-freezeout" *args:
 # 쌓인 기록에서 누수 후보를 분석합니다. 예: just stats records/pub-guide-freezeout-0.phhs --player 나
 stats *args:
     nix develop --command python -m analysis.leaks {{args}}
+
+# 액션 트리(프리플랍~리버)에서 차례인 자리의 레인지·추천(상대 읽음·스택·보드 반영)을 브라우저에서 봅니다.
+ranges *args:
+    nix develop --command python -m bots.ranges {{args}}

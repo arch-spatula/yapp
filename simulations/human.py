@@ -29,6 +29,8 @@ MIDDLE_POSITIONS = {
     4: ["UTG", "LJ", "HJ", "CO"],
     5: ["UTG", "UTG+1", "LJ", "HJ", "CO"],
     6: ["UTG", "UTG+1", "UTG+2", "LJ", "HJ", "CO"],
+    7: ["UTG", "UTG+1", "UTG+2", "UTG+3", "LJ", "HJ", "CO"],
+    8: ["UTG", "UTG+1", "UTG+2", "UTG+3", "UTG+4", "LJ", "HJ", "CO"],
 }
 
 

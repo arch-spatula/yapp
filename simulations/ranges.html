@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>yapp 레인지 표</title>
+<style>
+  :root { --bg: #14181d; --panel: #1d232b; --text: #e8edf2; --muted: #93a1b0; --raise: #c0392b; --bluff: #e67e22; --call: #2e8b57; --fold: #232a33; --accent: #f2c14e;
+          --c-strong: #c0392b; --c-top: #e67e22; --c-pair: #d4ac0d; --c-draw: #2e86c1; --c-air: #3a4552; }
+  * { box-sizing: border-box; }
+  /* 스크롤 없이 한 화면: 왼쪽에 경기 조건·라이브 테이블, 가운데에 액션 트리와 창 높이에 맞춘 표, 오른쪽에 보드 */
+  body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color: var(--text);
+         font-family: system-ui, "Noto Sans KR", sans-serif; display: grid; grid-template-columns: minmax(380px, 480px) 1fr 250px; }
+  aside { padding: 12px 16px; overflow-y: auto; border-right: 1px solid #2a333d; }
+  h1 { font-size: 17px; margin: 0 0 6px; }
+  .note { color: var(--muted); font-size: 12px; margin: 0 0 6px; line-height: 1.4; }
+  /* 옵션 줄: 이름은 왼쪽, 버튼은 오른쪽에 둬서 높이를 아낀다 */
+  .pick { display: flex; gap: 6px; margin-bottom: 5px; }
+  .pick > span { flex: 0 0 72px; color: var(--muted); font-size: 12px; padding-top: 4px; }
+  .pick > div { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  button { font: inherit; font-size: 12px; font-weight: 600; border: 0; border-radius: 7px; padding: 3px 5px; cursor: pointer; background: #33404d; color: var(--text); }
+  button.on { background: #2b6cb0; color: #fff; }
+  .unit { font-size: 12px; color: var(--muted); }
+  select, input[type=number] { font: inherit; font-size: 12px; padding: 4px 6px; border-radius: 7px; border: 1px solid #33404d; background: #10151a; color: var(--text); }
+  input[type=number] { width: 80px; }
+  /* 라이브 테이블: 딜러가 위 가운데에 앉고, 좌석 1번부터 딜러 왼쪽(화면 오른쪽)에서 시계 방향으로 돈다 */
+  .table { position: relative; height: 230px; margin: 8px 0 6px; }
+  .felt { position: absolute; inset: 22px 40px; border-radius: 110px; background: radial-gradient(ellipse at center, #2a8a5a, #1f6b45 70%); border: 9px solid #5a3a22; }
+  .table .center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; white-space: nowrap; }
+  /* 무늬 글자(♥♦·♣♠)가 서로 다른 폰트로 그려져 줄 높이가 달라지므로 높이를 고정하고, 테두리는 모든 카드에 같은 두께로 둔다 */
+  .table .center .card { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 20px; line-height: 1;
+                         vertical-align: middle; background: #f4f1ea; color: #111; border: 1px solid transparent; border-radius: 4px; padding: 0 3px; margin: 0 1px;
+                         font-weight: 700; font-size: 13px; min-width: 18px; }
+  .table .center .card.guess { opacity: .6; border: 1px dashed #333; }
+  .table .center .pot { font-size: 11px; color: #e8f5ec; margin-top: 2px; }
+  .dealer { position: absolute; left: 50%; top: 0; transform: translateX(-50%); font-size: 11px; color: var(--muted); background: #10151a; border: 1px solid #33404d; border-radius: 8px; padding: 2px 8px; }
+  .seat { position: absolute; transform: translate(-50%, -50%); width: 84px; text-align: center; cursor: pointer;
+          background: var(--panel); border: 2px solid #33404d; border-radius: 9px; padding: 2px 3px; font-size: 11px; line-height: 1.25; }
+  .seat b { display: block; font-size: 11.5px; white-space: nowrap; }
+  .seat .stack { display: block; color: var(--muted); font-size: 10.5px; white-space: nowrap; }
+  .seat .lock { display: block; color: #111; background: #9fd4ff; border-radius: 5px; padding: 0 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .seat.folded { opacity: .4; }
+  .seat .held { display: block; color: #111; background: var(--accent); border-radius: 5px; padding: 0 3px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .seat.actor { border-color: var(--accent); box-shadow: 0 0 10px #f2c14e88; }
+  .seat.editing { outline: 2px dashed #9fd4ff; outline-offset: 2px; }
+  .chip { position: absolute; transform: translate(-50%, -50%); font-size: 10.5px; font-weight: 700; color: #111; background: #f5f0e1; border-radius: 9px; padding: 0 5px; white-space: nowrap; pointer-events: none; }
+  .chip.allin { background: var(--raise); color: #fff; }
+  .button-d { position: absolute; transform: translate(-50%, -50%); width: 18px; height: 18px; border-radius: 50%; background: #fff; color: #111; font-size: 11px; font-weight: 800; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  .editor { background: #10151a; border: 1px solid #2a333d; border-radius: 10px; padding: 6px 10px; }
+  .editor h3 { margin: 0 0 4px; font-size: 13px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  main { padding: 12px 20px; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  main h2 { font-size: 16px; margin: 0 0 6px; }
+  /* 액션 트리: 지나온 액션(누르면 그 자리로 돌아감)과 지금 자리의 선택지 */
+  .line { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 6px; align-items: center; }
+  .line button { background: #26303a; font-weight: 500; }
+  .line button.fold { color: var(--muted); }
+  .line button.raise { background: #5c2620; }
+  .line .arrow { color: var(--muted); font-size: 11px; }
+  .options { display: flex; gap: 6px; margin-bottom: 6px; align-items: center; flex-wrap: wrap; }
+  .options button { font-size: 13px; padding: 5px 10px; }
+  .options .card-pick { font-size: 14px; font-weight: 700; padding: 3px 4px; }
+  .options .custom { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
+  .street-mark { font-size: 12px; font-weight: 700; color: var(--accent); margin-left: 4px; }
+  .options button.f { background: #3a4552; } .options button.c { background: var(--call); } .options button.r, .options button.a { background: var(--raise); }
+  .share { font-size: 12px; color: var(--muted); margin-bottom: 4px; line-height: 1.4; }
+  .answer { font-size: 15px; font-weight: 700; margin: 0 0 4px; min-height: 20px; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; vertical-align: -1px; margin-right: 4px; }
+  /* 표는 위 줄들이 차지하고 남은 높이만큼 정사각형으로 채운다(액션 줄이 두 줄이 돼도 넘치지 않게) */
+  .grid { flex: 1 1 0; min-height: 0; max-width: 100%; user-select: none; aspect-ratio: 1; display: grid; grid-template-columns: repeat(13, 1fr); grid-template-rows: repeat(13, 1fr); gap: 2px; }
+  .grid div { display: flex; align-items: center; justify-content: center; font-size: clamp(9px, 1.4vh, 15px); font-variant-numeric: tabular-nums; border-radius: 3px; background: var(--fold); color: #5d6b79; cursor: pointer; }
+  .grid div.on { color: #fff; }
+  .grid div.picked { outline: 3px solid var(--accent); outline-offset: -1px; z-index: 1; }
+  .groups button.redsuit { color: #ff8a80; }
+  .groups button:disabled { opacity: .35; cursor: not-allowed; }
+  .groups { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
+  .groups button { font-size: 11px; padding: 2px 6px; }
+  /* 오른쪽 보드 칸: 칸마다 숫자와 무늬를 따로 고르고, 모르면 ? */
+  #board-panel { padding: 12px 14px; border-left: 1px solid #2a333d; overflow-y: auto; }
+  #board-panel h2 { font-size: 15px; margin: 0 0 6px; }
+  .slots { display: flex; gap: 4px; margin-bottom: 8px; }
+  .slot { width: 42px; background: #f5f0e1; color: #111; border-radius: 6px; padding: 3px 2px; display: flex; flex-direction: column; gap: 2px; align-items: center; }
+  .slot.empty { background: #26303a; }
+  .slot select { width: 38px; padding: 1px; font-size: 12px; background: transparent; color: inherit; border: 0; text-align: center; }
+  .slot .street { font-size: 9.5px; color: #666; }
+  .slot.empty .street { color: var(--muted); }
+  .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+  .tags span { font-size: 11px; background: #26303a; border-radius: 6px; padding: 2px 6px; }
+  .player { margin-bottom: 10px; font-size: 12px; }
+  .player b { display: flex; justify-content: space-between; margin-bottom: 3px; }
+  .bar { display: flex; height: 12px; border-radius: 4px; overflow: hidden; background: var(--fold); }
+  .cat-strong { background: #c0392b; } .cat-top { background: #e67e22; } .cat-pair { background: #d4ac0d; } .cat-draw { background: #2e86c1; } .cat-air { background: #3a4552; }
+  .catlegend { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; font-size: 11px; color: var(--muted); margin-top: 6px; }
+  .catlegend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+  /* 핸드 리뷰 창: 지금 화면 상태와 제목·메모·싱킹 프로세스·AI 리뷰를 records/reviews/에 저장하고 다시 연다 */
+  h1 { display: flex; justify-content: space-between; align-items: center; }
+  #review { width: min(760px, 92vw); max-height: 90vh; background: var(--panel); color: var(--text); border: 1px solid #33404d; border-radius: 10px; padding: 14px 16px; }
+  #review::backdrop { background: rgba(0, 0, 0, .55); }
+  #review h3 { margin: 0 0 4px; font-size: 15px; }
+  #review label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 3px; }
+  #review input[type=text], #review textarea { width: 100%; font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 7px; border: 1px solid #33404d;
+                                               background: #10151a; color: var(--text); resize: vertical; }
+  #review .actions { display: flex; gap: 6px; margin: 10px 0; }
+  #review .saved { border-top: 1px solid #2a333d; margin-top: 6px; padding-top: 6px; max-height: 26vh; overflow-y: auto; }
+  #review .saved div { display: flex; gap: 6px; align-items: center; font-size: 12px; padding: 3px 0; }
+  #review .saved div span { flex: 1; }
+  #review .saved div.current span { color: var(--accent); }
+</style>
+</head>
+<body>
+<aside>
+  <h1>레인지 표 · 액션 트리 <button id="review-button">리뷰</button></h1>
+  <div id="picks"></div>
+  <div class="table" id="table"><div class="felt"></div><div class="dealer">딜러</div></div>
+  <div id="editor"></div>
+</aside>
+<main>
+  <h2 id="chart-title"></h2>
+  <div class="line" id="line"></div>
+  <div class="options" id="options"></div>
+  <div class="share" id="share"></div>
+  <div class="answer" id="answer"></div>
+  <div class="groups" id="groups"></div>
+  <div class="groups" id="suits"></div>
+  <div class="grid" id="grid"></div>
+  <div class="legend" id="legend"></div>
+</main>
+<section id="board-panel"></section>
+<dialog id="review"></dialog>
+<script>
+// 페이지 상태. line은 UTG부터 고른 액션(f 폴드, c 체크·콜, r 레이즈, a 올인)이다.
+// stacks·locks·late는 자리 이름(UTG, BTN …) → 값이고, locks의 base는 분류(REC 등)나 성향 이름이다.
+// hands는 차트에서 고른 핸드들(정확히 기억나지 않으면 여러 개)이고, 고르면 그 차례 자리가 그 핸드를 들고 있다고 본다(holds).
+// 고르지 않은 자리는 모른다고 보고 모델 레인지를 쓴다. board는 보드 다섯 칸('As', 'A?', '??', 빈 칸은 "").
+// sizing은 레이즈 크기 방법(auto·live·mss·custom), custom은 커스텀 값(오픈 BB, 3벳 배수, 4벳 이후 배수)이다.
+let pick = { brand: "", game: "", level: "", entries: "", size: 9, start: 100, ante: "bb", early: 0, buyin: "freezeout", times: "", sizing: "auto", custom: { open: 2, three: 3.5, four: 2.3 },
+             line: [], post: [], view: "", hands: [], suits: [], holds: {}, board: ["", "", "", "", ""], focus: "", stacks: {}, locks: {}, late: [] };
+// suits는 핸드를 하나 골랐을 때 무늬까지 정한 콤보('AhKh', 여러 개면 그중 하나). 비우면 무늬를 모른다고 본다.
+// post는 프리플랍 뒤 액션(x 체크, b<합계> 벳·레이즈, c 콜, f 폴드, a 올인), view는 차트에 볼 벳 크기(옵션 토큰)다.
+let editing = null;  // 편집 중인 자리 이름
+let data = null;
+let requests = 0;  // 마지막으로 보낸 요청 번호
+
+function button(label, on, click) {
+  const b = document.createElement("button");
+  b.textContent = label;
+  if (on) b.className = "on";
+  b.onclick = click;
+  return b;
+}
+function row(title, items) {
+  const el = document.createElement("div");
+  el.className = "pick";
+  const span = document.createElement("span");
+  span.textContent = title;
+  const list = document.createElement("div");
+  list.append(...items);
+  el.append(span, list);
+  return el;
+}
+function small(text) {
+  return Object.assign(document.createElement("span"), { className: "unit", textContent: text });
+}
+function numberInput(value, width, change) {
+  const input = document.createElement("input");
+  input.type = "number"; input.min = 0; input.step = "any"; input.value = value; input.style.width = width;
+  input.onchange = () => change(Math.max(0, +input.value || 0));
+  return input;
+}
+function select(groups, value, change) {
+  // groups는 [[묶음 이름, [{name, label}]]]. 묶음 이름이 비면 묶지 않는다.
+  const el = document.createElement("select");
+  for (const [title, items] of groups) {
+    const parent = title ? Object.assign(document.createElement("optgroup"), { label: title }) : el;
+    parent.append(...items.map(i => Object.assign(document.createElement("option"), { value: i.name, textContent: i.label, disabled: !!i.disabled })));
+    if (title) el.append(parent);
+  }
+  el.value = value;
+  el.onchange = () => change(el.value);
+  return el;
+}
+
+async function load() {
+  const q = new URLSearchParams({ brand: pick.brand, game: pick.game, entries: pick.entries, level: pick.level, size: pick.size, start: pick.start, ante: pick.ante, early: pick.early, buyin: pick.buyin,
+                                  times: pick.times, sizing: pick.sizing, c_open: pick.custom.open, c_three: pick.custom.three,
+                                  c_four: pick.custom.four, line: pick.line.join(","), post: pick.post.join(","), view: pick.view, board: pick.board.filter(Boolean).join(","), focus: pick.focus });
+  pick.late.forEach(name => q.append("late", name));
+  Object.entries(pick.stacks).forEach(([name, bb]) => q.append("stack", `${name}:${bb}`));
+  Object.entries(pick.locks).forEach(([name, l]) => q.append("lock", `${name}:${l.base}` + (l.traits.length ? `:${l.traits.join(",")}` : "")));
+  Object.entries(pick.holds).forEach(([name, hands]) => q.append("hold", `${name}:${hands.join(",")}`));
+  const ticket = ++requests;
+  const fresh = await (await fetch("/ranges.json?" + q)).json();
+  if (ticket !== requests) return;  // 더 나중 요청이 있으면 이 응답은 버린다
+  data = fresh;
+  // 서버가 맞지 않는 액션을 버리므로 서버가 남긴 줄로 맞춘다.
+  Object.assign(pick, { size: data.size, start: data.start, buyin: data.buyin, times: data.times, brand: data.brand, game: data.game, entries: data.icm ? data.icm.entries : "", level: data.level || "", line: data.line, post: data.post || [], holds: data.holds });
+  const held = pick.holds[owner()] || [];  // 차례인(또는 차트에 보이는) 자리가 들고 있다고 정한 핸드·콤보
+  pick.suits = held.filter(isCombo);
+  pick.hands = [...new Set(held.map(h => isCombo(h) ? comboClass(h) : h))];
+  // 다시 그리면 입력칸이 새로 만들어져 포커스가 풀린다(숫자 칸에서 위아래 키를 누를 때마다 바뀌므로 계속 누를 수 없다).
+  // 다시 그리기 전에 포커스가 있던 숫자 칸의 순서를 기억해, 다시 그린 뒤 같은 순서의 칸에 포커스를 돌려준다.
+  const numbers = () => [...document.querySelectorAll('input[type="number"]')];
+  const focused = numbers().indexOf(document.activeElement);
+  render();
+  if (focused >= 0) numbers()[focused]?.focus();
+}
+function reset(changes) {
+  Object.assign(pick, changes, { stacks: {} });
+  if ("size" in changes) Object.assign(pick, { line: [], post: [], locks: {}, late: [], holds: {} });
+  editing = null;
+  load();
+}
+function go(line) {  // 프리플랍 트리에서 이동한다(포스트플랍 액션은 지운다)
+  Object.assign(pick, { line, post: [], view: "" });
+  load();
+}
+function goPost(post) {  // 포스트플랍 트리에서 이동한다
+  Object.assign(pick, { post, view: "" });
+  load();
+}
+
+function render() {
+  const brand = data.brands.find(b => !b.planned && b.name === data.brand);
+  const game = brand && brand.games.find(g => g.name === data.game);
+  let gameTitle = "";
+  if (game) {  // 마우스를 올리면 그 게임의 칩·엔트리·상금(포스터 문구)을 보인다
+    const lv = game.levels[data.level - 1];
+    gameTitle = [`${game.label}: 바인권 ${game.tickets}매(${game.won.toLocaleString()}원) · 레벨 ${game.minutes}분 · ${game.start_players}명부터 시작`,
+      `엔트리별 칩: ${game.chips.join(" / ")}` + (game.early ? ` · 얼리칩 ${game.early}` : ""),
+      ...(game.last_entry_level ? [`엔트리: 레벨 ${game.last_entry_level}까지(헤즈업이면 불가)`] : []),
+      `지금 레벨 ${lv.level}: ${lv.sb}/${lv.bb}` + (lv.ante ? ` 앤티 ${lv.ante}` : "") + (lv.break ? " · 끝나면 브레이크" : ""),
+      "상금:", ...game.prize].join("\n");
+  }
+  document.getElementById("picks").replaceChildren(
+    row("인원", data.sizes.map(s => button(s.label, s.name === data.size, () => reset({ size: s.name })))),
+    // 매장 게임: 고르면 레벨의 블라인드로 시작 스택(첫 엔트리 칩 ÷ BB)·얼리칩·앤티가 정해진다.
+    // 브랜드(매장) → 게임 → 레벨. 앞 칸을 골라야 다음 칸이 나온다.
+    row("게임", [select([["", [{ name: "", label: "직접 설정" }, ...data.brands.map(b => ({ name: b.name, label: b.label, disabled: b.planned }))]]], data.brand,
+                       v => reset({ brand: v, game: "", level: "", entries: "" })),
+                ...(brand ? [select([["", [{ name: "", label: "게임 선택" }, ...brand.games.map(g => ({ name: g.name, label: g.label }))]]], data.game,
+                                    v => reset({ game: v, level: "", entries: "" }))] : [])]),
+    ...(game ? [Object.assign(row("레벨", [select([["", game.levels.map(l => ({ name: String(l.level),
+                  label: `Lv${l.level} ${l.sb}/${l.bb}` + (l.ante ? ` (${l.ante})` : "") +
+                         (game.last_entry_level && l.level === game.last_entry_level + 1 ? " · 레지 마감" : "") }))]],
+                  String(data.level), v => reset({ level: v })),
+      small(`${+data.start.toFixed(1)}BB · ${data.ante === "bb" ? "BB 앤티" : "앤티 없음"}` +
+            (game.last_entry_level && data.level > game.last_entry_level ? " · 레지 마감" : "") + " ⓘ")]), { title: gameTitle + "\n(괄호는 BB 앤티)" }),
+      // ICM: 총 엔트리로 상금이 정해지고, 테이블의 자리들이 남은 사람 전부라고 본다
+      Object.assign(row("ICM", [small("엔트리"), numberInput(data.icm.entries, "52px", v => reset({ entries: v })),
+        small(data.icm.payouts.map((p, i) => `${i + 1}등 ${+p.toFixed(2)}매`).join(" · ") +
+              (data.actor ? ` · ${data.actor} 지분 ${data.icm.shares[data.actor]}매` : ""))]),
+        { title: "상금은 바인권 매수(1매 = 1만 원, START 티켓 1장 = 1매). 이 테이블이 남은 사람 전부라고 보고, " +
+                 "판을 시작할 때 스택으로 자리별 상금 기댓값(ICM)을 냅니다. 올인을 하거나 받는 결정은 ICM으로 좁힙니다." })] : [
+    row("시작 스택", data.starts.map(n => button(`${n}BB`, n === data.start, () => reset({ start: n })))),
+    row("얼리칩", [numberInput(+data.early.toFixed(1), "80px", v => reset({ early: v })),
+                 small(`BB ${data.early ? `(시작의 ${+(100 * data.early / data.start).toFixed(1)}%)` : "(0 = 없음)"}`)]),
+    row("앤티", data.antes.map(a => button(a.label, a.name === data.ante, () => { pick.ante = a.name; load(); })))]),
+    // 레이즈 크기 방법. 자동은 오픈 2BB로 정한다. 버튼에 마우스를 올리면 설명이 보인다.
+    row("레이즈 크기", data.sizings.map(m => Object.assign(button(m.label, m.name === data.sizing, () => { pick.sizing = m.name; load(); }),
+      { title: { auto: "오픈 2BB · 3벳 IP 3배·OOP 4배 · 4벳부터 2.2/2.5배",
+                 live: "얼리(블라인드 포함) 4.5배, CO·BTN 3.5배. 오픈과 3벳에 쓰고 4벳부터는 자동과 같습니다.",
+                 mss: "Mastering Small Stakes NLHE: 오픈 = 지금 팟 + 3BB, 얼리 +1BB, 미들 +0.5BB. 3벳부터는 자동과 같습니다.",
+                 custom: "오픈(BB)·3벳 배수·4벳 이후 배수를 직접 넣습니다." }[m.name] }))),
+    ...(data.sizing === "custom" ? [row("커스텀", [
+      numberInput(data.custom.open, "52px", v => { pick.custom.open = v || 2; load(); }), small("BB 오픈 ·"),
+      numberInput(data.custom.three, "52px", v => { pick.custom.three = v || 3.5; load(); }), small("x 3벳 ·"),
+      numberInput(data.custom.four, "52px", v => { pick.custom.four = v || 2.3; load(); }), small("x 4벳 이후")])] : []),
+    // 정책을 바꾸면 횟수를 비워 서버가 그 정책의 기본 횟수를 고르게 한다. 리바이 횟수는 첫 바이인 이후다.
+    row("바이인", [...data.buyins.map(b => Object.assign(button(b.label, b.name === data.buyin, () => { pick.buyin = b.name; pick.times = ""; load(); }),
+                                                         { title: { reentry: "총 참여 횟수", rebuy: "첫 바이인 이후 리바이 횟수" }[b.name] || "" })),
+                  ...(data.buyin === "reentry" ? [numberInput(data.times, "48px", v => { pick.times = Math.round(v); load(); }), small("회 참여 (0 = 무제한)")] : []),
+                  ...data.times_choices.map(t => button(t.label, t.value === data.times, () => { pick.times = t.value; load(); }))]),
+  );
+  renderTable();
+  renderEditor();
+  renderTree();
+  renderChart();
+  renderBoard();
+}
+
+function renderTree() {
+  const size = data.sizes.find(s => s.name === data.size).label;
+  document.getElementById("chart-title").textContent = data.actor
+    ? `${size} · ${data.actor} 차례 · ${data.spot}` : `${size} · ${data.end}`;
+  // 지나온 액션. 누르면 그 자리가 고르기 전으로 돌아간다.
+  const line = document.getElementById("line");
+  const chip = (h, back) => {
+    const held = pick.holds[h.seat];
+    const b = button(`${h.seat} ${h.label}` + (held ? ` [${held.length === 1 ? pretty(held[0]) : held.length + "개"}]` : ""), false, back);
+    b.className = h.token === "f" ? "fold" : "rab".includes(h.token[0]) ? "raise" : "";
+    return [Object.assign(document.createElement("span"), { className: "arrow", textContent: "›" }), b];
+  };
+  const post = data.post_history || [];
+  line.replaceChildren(button("처음", false, () => { pick.holds = {}; go([]); })  /* 처음으로 가면 모든 자리의 핸드도 지운다 */, ...data.history.flatMap((h, i) => chip(h, () => go(data.line.slice(0, i)))),
+    ...post.flatMap((h, i) => [...(i === 0 || post[i - 1].street !== h.street  // 스트리트가 바뀌는 곳에 이름을 붙인다
+      ? [Object.assign(document.createElement("span"), { className: "street-mark", textContent: h.street })] : []),
+      ...chip(h, () => goPost(data.post.slice(0, i)))]));
+  const options = document.getElementById("options");
+  // 프리플랍이 끝나 플랍을 보면 남은 자리 가운데 차트에 볼 레인지를 고른다.
+  if (data.need && data.need.length) {  // 다음 스트리트 카드: 트리에서 바로 고른다(오른쪽 보드 칸과 같은 값)
+    // 숫자만 고르면 된다. 무늬는 기억나면 고르고, 아니면 ?로 둔다.
+    const street = data.need[0] < 3 ? "플랍" : data.need[0] === 3 ? "턴" : "리버";
+    options.replaceChildren(small(`${street} 카드 (무늬는 몰라도 됨):`), ...data.need.map(i => {
+      const el = Object.assign(document.createElement("span"), { className: "custom" });
+      el.append(...slotPicker(i).map(x => Object.assign(x, { className: "card-pick" })));
+      return el;
+    }), ...(data.ranges ? [small("레인지 보기:"), ...Object.keys(data.ranges).map(n => button(n, n === data.focus, () => { pick.focus = n; load(); }))] : []));
+    return;
+  }
+  if (data.street) {  // 포스트플랍: 팟 비율 버튼과 직접 입력(이번에 더 낼 BB)
+    const mine = data.seats.find(s => s.name === data.actor).bet;
+    const facing = data.options.some(o => o.kind === "fold");
+    const input = numberInput("", "56px", () => {});
+    const custom = button(facing ? "레이즈" : "벳", false, () => {
+      const more = parseFloat(input.value);
+      if (more > 0) goPost([...data.post, `b${+(mine + more).toFixed(1)}`]);
+    });
+    // 벳·레이즈 버튼은 '팟 % 금액'으로 짧게 쓰고 앞에 한 번만 '벳:'·'레이즈:'를 붙인다.
+    const act = o => Object.assign(button(o.kind === "aggr" && o.pct ? o.label.split(" ").slice(1).join(" ") : o.label, false,
+                                          () => goPost([...data.post, o.token])), { className: { fold: "f", passive: "c", aggr: "r" }[o.kind], title: o.label });
+    const aggr = data.options.filter(o => o.kind === "aggr");
+    const own = Object.assign(document.createElement("span"), { className: "custom" });
+    own.append(input, small("BB"), Object.assign(custom, { className: "r" }));
+    options.replaceChildren(small(`${data.actor}:`), ...data.options.filter(o => o.kind !== "aggr").map(act),
+      ...(aggr.length ? [small(facing ? "레이즈:" : "벳:"), ...aggr.map(act), own] : []));
+    return;
+  }
+  // 프리플랍 레이즈 크기 직접 입력(이번 레이즈의 합계 BB, 예: 림프 팟에서 2BB 민레이즈)
+  const own = Object.assign(document.createElement("span"), { className: "custom" });
+  const amount = numberInput("", "56px", () => {});
+  own.append(amount, small("BB까지"), Object.assign(button("레이즈", false, () => {
+    const to = parseFloat(amount.value);
+    if (to > 0) go([...data.line, `r${+to.toFixed(1)}`]);
+  }), { className: "r" }));
+  options.replaceChildren(...(data.actor ? [small(`${data.actor}:`), ...data.options.map(o =>
+    Object.assign(button(o.label, false, () => go([...data.line, o.token])), { className: o.token })),
+    ...(data.options.some(o => o.token === "a") ? [own] : [])]
+    : data.ranges ? [small("레인지 보기:"), ...Object.keys(data.ranges).map(n => button(n, n === data.focus, () => { pick.focus = n; load(); }))] : []));
+}
+
+// 핸드 묶음(정확히 기억나지 않을 때). 누르면 그 묶음을 고른다.
+const RANK = "AKQJT98765432";
+const GROUPS = [
+  ["포켓 페어", h => h.length === 2],
+  ["A 수딧", h => h[0] === "A" && h.endsWith("s")],
+  ["A 오프", h => h[0] === "A" && h.endsWith("o")],
+  ["K 수딧", h => h[0] === "K" && h.endsWith("s")],
+  ["브로드웨이", h => h.length === 3 && RANK.indexOf(h[1]) <= 4],
+  ["수딧 커넥터", h => h.endsWith("s") && RANK.indexOf(h[1]) - RANK.indexOf(h[0]) === 1],
+  ["수딧 원갭", h => h.endsWith("s") && RANK.indexOf(h[1]) - RANK.indexOf(h[0]) === 2],
+];
+const combos = h => h.length === 2 ? 6 : h.endsWith("s") ? 4 : 12;
+let drag = null;  // 드래그로 여러 칸을 고를 때: 더하는 중이면 true, 빼는 중이면 false
+document.addEventListener("mouseup", () => { if (drag !== null) { drag = null; saveHold(true); } });
+
+function cellStyle(hand) {
+  // 프리플랍 차례면 액션 빈도, 트리 끝이면 고른 자리 레인지(보드를 다 알면 보드 위 분류)로 칠한다.
+  if (data.actor) {
+    const f = (data.strategy || {})[hand];
+    if (!f) return "";
+    const r = f.raise * 100, c = r + f.call * 100, color = f.bluff ? "var(--bluff)" : "var(--raise)";
+    return `linear-gradient(to right, ${color} ${r}%, var(--call) ${r}% ${c}%, var(--fold) ${c}%)`;
+  }
+  const w = data.ranges && data.ranges[data.focus] ? data.ranges[data.focus][hand] || 0 : 0;
+  if (!w) return "";
+  const cls = data.analysis && data.analysis.classes[hand];
+  if (!cls) return `rgba(46, 134, 193, ${0.25 + 0.75 * w})`;
+  let at = 0;
+  const stops = Object.keys(data.categories).filter(k => cls[k]).map(k => {
+    const from = at; at += cls[k] * 100;
+    return `var(--c-${k}) ${from}% ${at}%`;
+  });
+  return `linear-gradient(to right, ${stops.join(", ")})`;
+}
+function owner() {  // 고른 핸드를 들고 있는 자리: 차례인 자리, 트리 끝이면 차트에 보이는 자리
+  return data.actor || data.focus || "";
+}
+function saveHold(reload) {
+  // 고른 핸드를 그 자리가 들고 있다고 저장한다. 비우면 모른다고 본다. 트리 끝이면 보드 분석을 다시 받는다.
+  const name = owner();
+  if (!name) return;
+  // 무늬는 핸드를 하나만 골랐고 그 핸드의 콤보일 때만 쓴다.
+  pick.suits = pick.hands.length === 1 ? pick.suits.filter(c => comboClass(c) === pick.hands[0]) : [];
+  if (pick.hands.length) pick.holds[name] = pick.suits.length ? [...pick.suits] : [...pick.hands]; else delete pick.holds[name];
+  if (reload && (!data.actor || data.street)) load(); else { renderTree(); renderTable(); }  // 트리 끝·포스트플랍은 서버가 다시 센다
+}
+// 무늬까지 정한 콤보('AhKh')
+const isCombo = h => h.length === 4;
+function comboClass(c) {  // 'KhAh' → 'AKs'
+  const [a, b] = [c.slice(0, 2), c.slice(2)].sort((x, y) => RANK.indexOf(x[0]) - RANK.indexOf(y[0]));
+  return a[0] === b[0] ? a[0] + b[0] : a[0] + b[0] + (a[1] === b[1] ? "s" : "o");
+}
+function classCombos(h) {  // 'AKs' → ['AsKs', 'AhKh', …]
+  const S = "shdc", out = [];
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    if (h.length === 2 ? j <= i : h[2] === "s" ? i !== j : i === j) continue;
+    out.push(h[0] + S[i] + h[1] + S[j]);
+  }
+  return out;
+}
+const pretty = h => isCombo(h) ? [h.slice(0, 2), h.slice(2)].map(c => (c[0] === "T" ? "10" : c[0]) + SUIT_MARKS[c[1]]).join("") : h;
+function renderSuits() {
+  // 핸드를 하나 고르면 무늬를 고를 수 있다(안 골라도 된다). 보드와 겹치는 콤보는 고를 수 없다.
+  const el = document.getElementById("suits");
+  if (pick.hands.length !== 1) { el.replaceChildren(); return; }
+  const board = new Set(pick.board.filter(c => c && !c.includes("?")));
+  el.replaceChildren(small("무늬:"), button("모름", !pick.suits.length, () => { pick.suits = []; renderChart(); saveHold(true); }),
+    ...classCombos(pick.hands[0]).map(c => {
+      const b = button(pretty(c), pick.suits.includes(c), () => {
+        pick.suits = pick.suits.includes(c) ? pick.suits.filter(x => x !== c) : [...pick.suits, c];
+        renderChart(); saveHold(true);
+      });
+      if (board.has(c.slice(0, 2)) || board.has(c.slice(2))) { b.disabled = true; b.title = "보드 카드와 겹칩니다"; }
+      if (/[hd]/.test(c[1] + c[3])) b.classList.add("redsuit");
+      return b;
+    }));
+}
+function renderChart() {
+  const share = document.getElementById("share");
+  if (data.street) {
+    // 포스트플랍: 차트에 볼 벳 크기를 고르는 상자(크기별 평균 EV, ★ 추천)와 요약
+    const pickSize = select([["", data.bet_sizes.map(z => ({ name: z.token, label: `${z.label} · EV ${z.ev}${z.best ? " ★" : ""}` }))]], data.view || "",
+                            v => { pick.view = v; load(); });
+    const passive = data.options.find(o => o.kind === "passive").label.split(" ")[0];
+    share.replaceChildren(...(data.bet_sizes.length ? [small("차트 크기:"), pickSize] : []), document.createTextNode(" · " + [`${data.raise_label.split(" ")[0]} ${data.raise_pct}%`,
+      `${passive} ${data.call_pct}%`, ...(data.shape ? [data.shape] : [])].join(" · ")));
+    share.title = "핸드마다 EV로 정한 빈도입니다(솔버 아님). 상대는 내 벳 레인지에 대한 에퀴티가 팟 오즈 이상인 핸드로 계속하고(읽음으로 폭 조정), " +
+      "다시 레이즈는 보지 않습니다. EV가 비슷하면 섞고, 블러프는 팟 오즈만큼까지 넣습니다. 실현율 IP 0.9·OOP 0.75(리버·올인 1). ★는 평균 EV가 가장 큰 크기입니다.";
+  } else if (data.actor) {
+    share.textContent = [`유효 ${+data.effective.toFixed(1)}BB (${data.depth_label})`, `레이즈 ${data.raise_pct}%`,
+      ...(data.call_pct ? [`콜 ${data.call_pct}%`] : []),
+      ...(data.shape ? [data.shape] : []), ...data.notes].join(" · ");
+    share.title = [...data.details, "밸류·콜은 기준 표(가정값), 블러프는 레이즈 EV가 0보다 큰 핸드입니다. 경계의 빈도 섞기는 가정입니다."].join("\n");
+  } else {
+    share.textContent = data.ranges ? `${data.focus}의 레인지 (이 줄에서 한 액션의 모델 빈도) · 칸이 진할수록 비중이 큽니다` : "";
+    share.title = "";
+  }
+  renderAnswer();
+  document.getElementById("groups").replaceChildren(small("핸드 묶음:"), ...GROUPS.map(([label, test]) =>
+    button(label, false, () => { pick.hands = data.grid.flat().filter(test); renderChart(); saveHold(true); })),
+    button("지우기 (모름)", false, () => { pick.hands = []; renderChart(); saveHold(true); }));
+  renderSuits();
+  const picked = new Set(pick.hands);
+  document.getElementById("grid").replaceChildren(...data.grid.flat().map(hand => {
+    const cell = document.createElement("div");
+    cell.textContent = hand;
+    const style = cellStyle(hand);
+    if (style) { cell.style.background = style; cell.classList.add("on"); }
+    if (picked.has(hand)) cell.classList.add("picked");
+    // 누르면 고르거나 빼고, 누른 채 끌면 여러 칸을 한꺼번에 고른다.
+    const apply = () => {
+      pick.hands = drag ? [...new Set([...pick.hands, hand])] : pick.hands.filter(h => h !== hand);
+      cell.classList.toggle("picked", drag);
+      renderAnswer();
+    };
+    cell.onmousedown = () => { drag = !picked.has(hand) && !pick.hands.includes(hand); apply(); };
+    cell.onmouseenter = () => { if (drag !== null) apply(); };
+    return cell;
+  }));
+  const legend = document.getElementById("legend");
+  if (data.actor) {
+    const raise = data.raise_label || "레이즈";
+    const bluffs = Object.values(data.strategy || {}).some(f => f.bluff);  // 블러프가 있을 때만 블러프 칸을 보인다
+    legend.innerHTML = `<span><i style="background:var(--raise)"></i>${raise}${bluffs ? " (밸류)" : ""}</span>` +
+      (bluffs ? `<span><i style="background:var(--bluff)"></i>${raise} (블러프, EV+)</span>` : "") +
+      `<span><i style="background:var(--call)"></i>${data.call_label || "콜"}</span><span><i style="background:var(--fold)"></i>폴드</span>`;
+  } else {
+    legend.innerHTML = data.analysis && Object.keys(data.analysis.classes).length
+      ? Object.entries(data.categories).map(([k, v]) => `<span><i class="cat-${k}"></i>${v}</span>`).join("") : "";
+  }
+}
+function renderAnswer() {
+  const el = document.getElementById("answer");
+  el.style.color = "var(--text)";
+  if (!data.actor && !data.ranges) { el.textContent = "트리의 끝입니다. 위 액션을 눌러 되돌아가세요."; return; }
+  if (!pick.hands.length) {
+    el.textContent = `${owner()}의 핸드를 모르는 것으로 봅니다. 차트에서 누르면 그 핸드를 들고 있다고 봅니다(기억나지 않으면 여러 칸·묶음).`;
+    el.style.color = "var(--muted)";
+    return;
+  }
+  const total = pick.hands.reduce((n, h) => n + combos(h), 0);
+  const name = `${owner()}: ` + (pick.suits.length ? pick.suits.map(pretty).join(" 또는 ")
+    : pick.hands.length === 1 ? pick.hands[0] : `${pick.hands.length}개 핸드 중 하나 (${total}콤보)`);
+  // 보드가 있으면 들고 있는 핸드가 보드 위에서 무엇인지(무늬를 정했으면 그 무늬로 센 드로우 포함)
+  const cats = data.analysis && data.analysis.players[owner()] ? data.analysis.players[owner()].categories : null;
+  const onBoard = cats ? " · 보드 위: " + Object.entries(data.categories).filter(([k]) => cats[k] >= 1)
+    .map(([k, v]) => `${v} ${Math.round(cats[k])}%`).join(" · ") : "";
+  if (data.actor) {
+    // 고른 핸드들의 액션 빈도를 콤보 수로 가중 평균한다.
+    let raise = 0, call = 0, bluff = 0;
+    for (const h of pick.hands) {
+      const f = (data.strategy || {})[h] || { raise: 0, call: 0 };
+      raise += combos(h) * f.raise; call += combos(h) * f.call;
+      if (f.bluff) bluff += combos(h) * f.raise;
+    }
+    const parts = [];
+    if (raise) parts.push(`${data.raise_label}${bluff && bluff === raise ? " (블러프)" : ""} ${Math.round(100 * raise / total)}%`);
+    if (call) parts.push(`${data.call_label} ${Math.round(100 * call / total)}%`);
+    const fold = Math.round(100 * (1 - (raise + call) / total));
+    if (fold > 0) parts.push(`폴드 ${fold}%`);
+    // 블러프 후보(밸류·콜이 아닌 핸드)는 계산한 레이즈 EV를 함께 보인다.
+    const ev = pick.hands.length === 1 ? (data.ev || {})[pick.hands[0]] : undefined;
+    const post = pick.hands.length === 1 && data.post_ev ? data.post_ev[pick.hands[0]] : undefined;  // [벳·레이즈 EV, 체크·콜 EV]
+    const sign = x => `${x > 0 ? "+" : ""}${x}`;
+    el.textContent = `${name} → ${parts.length ? parts.join(" · ") : "이 줄의 레인지에 없음"}` +
+      (post ? ` (${data.raise_label.split(" ")[0]} EV ${sign(post[0])} · ${data.call_label.split(" ")[0]} EV ${sign(post[1])}BB)`
+            : ev === undefined ? "" : ` (레이즈 EV ${sign(ev)}BB)`) + (data.street ? onBoard : "");
+    el.style.color = raise >= call && raise / total >= 0.5 ? "#ff7b6b" : call / total >= 0.5 ? "#5fd38d" : "var(--text)";
+    return;
+  }
+  // 트리 끝: 고른 핸드들이 이 보드에서 어떤 분류인지. 들고 있다고 정했으면 그 핸드(무늬 포함)로 센 값을 쓴다.
+  if (cats && pick.holds[owner()]) { el.textContent = name + onBoard.replace(" · ", " → "); return; }
+  const classes = data.analysis ? data.analysis.classes : {};
+  if (!Object.keys(classes).length) { el.textContent = `${name}: 보드 칸을 모두 정확히 고르면 보드 위 분류가 보입니다.`; return; }
+  const sum = {};
+  for (const h of pick.hands) for (const [k, v] of Object.entries(classes[h] || {})) sum[k] = (sum[k] || 0) + combos(h) * v;
+  el.textContent = `${name} → ` + Object.entries(data.categories).filter(([k]) => sum[k]).map(([k, v]) => `${v} ${Math.round(100 * sum[k] / total)}%`).join(" · ");
+}
+
+function renderTable() {
+  const table = document.getElementById("table");
+  const n = data.seats.length;
+  const items = [table.children[0], table.children[1]];
+  data.seats.forEach(s => {
+    // 딜러(위 가운데)를 한 칸으로 치고 좌석을 시계 방향으로 고르게 놓는다. 1번은 딜러 왼쪽(화면 오른쪽)이다.
+    const angle = -Math.PI / 2 + s.seat * 2 * Math.PI / (n + 1);
+    const at = (r) => [50 + r * 44 * Math.cos(angle), 50 + r * 41 * Math.sin(angle)];
+    const [x, y] = at(1);
+    const el = document.createElement("div");
+    el.className = "seat" + (s.name === data.actor ? " actor" : "") + (s.folded ? " folded" : "") + (s.name === editing ? " editing" : "");
+    el.style.left = `${x}%`; el.style.top = `${y}%`;
+    el.append(Object.assign(document.createElement("b"), { textContent: `${s.seat} · ${s.name}` }),
+              Object.assign(document.createElement("span"), { className: "stack", textContent: `${+s.stack.toFixed(1)}BB` + (s.early ? " · 얼리" : "") }));
+    if (s.read !== "UNKNOWN") el.append(Object.assign(document.createElement("span"), { className: "lock", textContent: s.label, title: s.label }));
+    const held = pick.holds[s.name];
+    if (held) el.append(Object.assign(document.createElement("span"), { className: "held", textContent: held.length === 1 ? pretty(held[0]) : `${held.length}개 핸드`, title: held.map(pretty).join(", ") }));
+    el.onclick = () => { editing = editing === s.name ? null : s.name; render(); };
+    items.push(el);
+    if (s.bet) {  // 이번 판에 낸 칩은 좌석 앞(테이블 안쪽)에 둔다
+      const [cx, cy] = at(0.55);
+      const chip = Object.assign(document.createElement("span"), { className: "chip" + (s.allin ? " allin" : ""), textContent: s.allin ? `올인 ${+s.bet.toFixed(1)}` : `${+s.bet.toFixed(1)}` });
+      chip.style.left = `${cx}%`; chip.style.top = `${cy}%`;
+      items.push(chip);
+    }
+    if (s.button) {
+      const [bx, by] = at(0.72);
+      const d = Object.assign(document.createElement("span"), { className: "button-d", textContent: "D" });
+      d.style.left = `${bx - 6}%`; d.style.top = `${by}%`;
+      items.push(d);
+    }
+  });
+  // 테이블 가운데: 보드 카드와 팟. 무늬를 모르는 칸은 계산에 쓴 무늬를 흐리게 보인다.
+  // 무늬를 모르는 칸은 ?로 보이고, 계산에서 레인보우로 가정했다는 것은 설명(마우스를 올리면)으로만 붙인다.
+  const center = Object.assign(document.createElement("div"), { className: "center" });
+  const shown = pick.board.filter(Boolean);
+  const guessed = (data.assumed || []).length > 0;
+  center.append(...shown.map(c => {
+    const el = Object.assign(document.createElement("span"), { className: "card" + (c.includes("?") ? " guess" : ""),
+      textContent: (c[0] === "T" ? "10" : c[0]) + SUIT_MARKS[c[1]] });
+    if ("hd".includes(c[1])) el.style.color = "#c0392b";
+    return el;
+  }), Object.assign(document.createElement("div"), { className: "pot", textContent: `팟 ${+data.pot.toFixed(1)}BB` }),
+  ...(guessed ? [Object.assign(document.createElement("div"), { className: "pot", textContent: "?는 레인보우로 계산" })] : []));
+  if (guessed) center.title = "계산에 쓴 보드: " + data.assumed.map(c => (c[0] === "T" ? "10" : c[0]) + SUIT_MARKS[c[1]]).join(" ");
+  items.push(center);
+  table.replaceChildren(...items);
+}
+
+function renderEditor() {
+  const box = document.getElementById("editor");
+  const seat = data.seats.find(s => s.name === editing);
+  if (!seat) {
+    box.replaceChildren(Object.assign(document.createElement("p"), { className: "note",
+      textContent: "차트는 지금 차례인 자리의 균형 레인지입니다. 자리를 누르면 스택·얼리칩과 그 자리의 읽음(레크·레귤러·성향·습관)을 정하고, 상대 읽음에 맞춰 콜 폭과 블러프 빈도가 바뀝니다." }));
+    return;
+  }
+  const editor = document.createElement("div");
+  editor.className = "editor";
+  const h = document.createElement("h3");
+  // 매장 게임의 레벨을 골랐으면 칩 수로도 넣을 수 있다(그 레벨의 BB로 나눠 BB로 바꾼다)
+  const brand = data.brands.find(b => !b.planned && b.name === data.brand);
+  const game = brand && brand.games.find(g => g.name === data.game);
+  const bb = game ? game.levels[data.level - 1].bb : 0;
+  const setStack = v => { pick.stacks[seat.name] = Math.max(1, v || data.start); load(); };
+  h.append(`${seat.seat}번 · ${seat.name} · 스택`, numberInput(+seat.stack.toFixed(1), "70px", setStack), "BB",
+           ...(bb ? [Object.assign(numberInput(Math.round(seat.stack * bb), "90px", v => setStack(v / bb)), { step: 100 }), "칩"] : []),  // 위아래 키는 100칩씩
+           button("시작 스택으로", false, () => { delete pick.stacks[seat.name]; load(); }));
+  const items = [h];
+  if (data.early) {
+    const got = !pick.late.includes(seat.name);
+    items.push(row("얼리칩", [button("받음", got, () => { pick.late = pick.late.filter(n => n !== seat.name); delete pick.stacks[seat.name]; load(); }),
+                             button("못 받음 (늦게 입장)", !got, () => { pick.late = [...new Set([...pick.late, seat.name])]; delete pick.stacks[seat.name]; load(); })]));
+  }
+  // 읽음은 분류(언노운·레크·레귤러·기준)나 특정 성향 하나다. 이 자리가 차례일 때는 쓰지 않는다(차례인 자리는 균형).
+  const lock = pick.locks[seat.name];
+  const setLock = l => { if (l) pick.locks[seat.name] = l; else delete pick.locks[seat.name]; load(); };
+  const styled = lock && data.bases.some(b => b.name === lock.base);
+  items.push(row("읽음", [select([["분류", data.groups], ["성향", data.bases]], lock ? lock.base : "UNKNOWN",
+    v => setLock(v === "UNKNOWN" ? null : { base: v, traits: styled && data.bases.some(b => b.name === v) ? lock.traits : [] }))]));
+  if (styled) {  // 붙인 습관은 눌러서 떼고, 목록에서 더한다
+    const rest = data.traits.filter(t => !lock.traits.includes(t.name));
+    items.push(row("습관", [...lock.traits.map(name => button(`${data.traits.find(t => t.name === name).label} ×`, true,
+                              () => setLock({ base: lock.base, traits: lock.traits.filter(x => x !== name) }))),
+                           ...(rest.length ? [select([["", [{ name: "", label: "+ 습관 추가" }, ...rest]]], "",
+                              v => setLock({ base: lock.base, traits: [...lock.traits, v] }))] : [])]));
+  }
+  editor.append(...items);
+  box.replaceChildren(editor);
+}
+
+const SUIT_MARKS = { s: "♠", h: "♥", d: "♦", c: "♣", "?": "?" };
+function slotPicker(i) {
+  // 보드 칸 하나: 숫자와 무늬를 따로 고른다. 무늬는 몰라도 된다(?면 계산은 레인보우로 가정).
+  const slot = pick.board[i];
+  const rank = select([["", [{ name: "", label: "–" }, { name: "?", label: "?" }, ...RANK.split("").map(r => ({ name: r, label: r === "T" ? "10" : r }))]]],
+                      slot ? slot[0] : "", v => { const now = pick.board[i]; pick.board[i] = v ? v + (now ? now[1] : "?") : ""; load(); });
+  // 바꾸는 순간의 칸 값을 읽는다(응답을 기다리는 사이에 다른 칸을 바꿔도 덮어쓰지 않게).
+  const suit = select([["", Object.entries(SUIT_MARKS).map(([k, v]) => ({ name: k, label: v }))]], slot ? slot[1] : "?",
+                      v => { const now = pick.board[i]; pick.board[i] = (now ? now[0] : "?") + v; load(); });
+  if (slot && "hd".includes(slot[1])) suit.style.color = "#c0392b";
+  return [rank, ...(slot ? [suit] : [])];
+}
+function renderBoard() {
+  const panel = document.getElementById("board-panel");
+  const streets = ["플랍", "플랍", "플랍", "턴", "리버"];
+  const slots = pick.board.map((slot, i) => {
+    const el = Object.assign(document.createElement("div"), { className: "slot" + (slot ? "" : " empty") });
+    el.append(...slotPicker(i), Object.assign(document.createElement("span"), { className: "street", textContent: streets[i] }));
+    return el;
+  });
+  const items = [Object.assign(document.createElement("h2"), { textContent: "보드" }),
+                 Object.assign(document.createElement("div"), { className: "slots" })];
+  items[1].append(...slots);
+  items.push(button("보드 비우기", false, () => { pick.board = ["", "", "", "", ""]; load(); }));
+  const tags = Object.assign(document.createElement("div"), { className: "tags" });
+  tags.style.marginTop = "8px";
+  tags.append(...data.texture.map(t => Object.assign(document.createElement("span"), { textContent: t })));
+  items.push(tags);
+  if (!data.ranges) {
+    items.push(Object.assign(document.createElement("p"), { className: "note",
+      textContent: "프리플랍 트리를 플랍까지 진행하면, 남은 자리들의 레인지가 이 보드에서 얼마나 강한지 비교합니다. 칸은 3장(플랍)부터 봅니다." }));
+  } else if (data.analysis) {
+    for (const [name, p] of Object.entries(data.analysis.players)) {
+      const box = Object.assign(document.createElement("div"), { className: "player" });
+      const head = document.createElement("b");
+      head.append(Object.assign(document.createElement("span"), { textContent: name }),
+                  Object.assign(document.createElement("span"), { textContent: `에퀴티 ${p.equity}%` }));
+      const bar = Object.assign(document.createElement("div"), { className: "bar" });
+      bar.append(...Object.entries(p.categories).filter(([, v]) => v).map(([k, v]) => {
+        const part = Object.assign(document.createElement("span"), { className: `cat-${k}`, title: `${data.categories[k]} ${v}%` });
+        part.style.width = `${v}%`;
+        return part;
+      }));
+      const nums = small(Object.entries(p.categories).filter(([, v]) => v >= 1).map(([k, v]) => `${data.categories[k]} ${Math.round(v)}%`).join(" · "));
+      box.append(head, bar, nums);
+      items.push(box);
+    }
+    const legend = Object.assign(document.createElement("div"), { className: "catlegend" });
+    legend.innerHTML = Object.entries(data.categories).map(([k, v]) => `<span><i class="cat-${k}"></i>${v}</span>`).join("");
+    items.push(legend, Object.assign(document.createElement("p"), { className: "note",
+      textContent: `몬테카를로 ${data.analysis.samples}판. 에퀴티는 끝까지 갔을 때(쇼다운) 기준이고, 레인지는 이 줄에서 한 액션의 모델 빈도입니다.` }));
+  } else {
+    items.push(Object.assign(document.createElement("p"), { className: "note", textContent: "보드 칸을 3장 이상 고르면 레인지를 비교합니다." }));
+  }
+  panel.replaceChildren(...items);
+}
+
+// ── 핸드 리뷰 저장 ──────────────────────────────────────────────────────────
+// 리뷰 = 지금 화면 상태(pick) + 제목·메모·싱킹 프로세스·AI 리뷰(글). AI 리뷰는 적어 두는 칸이다(페이지가 AI를 부르지 않는다).
+let review = null;  // 열어 둔(또는 방금 저장한) 리뷰의 id·생성·수정 시각. 있으면 덮어쓸 수 있다.
+let reviewTexts = { title: "", memo: "", thinking: "", ai_review: "" };  // 창을 닫아도 남는 작성 중인 글
+const REVIEW_FIELDS = [["title", "제목", 0], ["memo", "메모", 2], ["thinking", "싱킹 프로세스", 6], ["ai_review", "AI 리뷰", 6]];
+const when = t => t ? t.replace("T", " ").slice(0, 16) : "";
+
+async function post(path, body) {
+  return (await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
+}
+async function openReviews() {
+  const list = await (await fetch("/reviews.json")).json();
+  renderReviews(list);
+  const box = document.getElementById("review");
+  if (!box.open) box.showModal();
+}
+function renderReviews(list) {
+  const box = document.getElementById("review");
+  const h = document.createElement("h3");
+  h.textContent = "핸드 리뷰";
+  const status = small(review ? `열린 리뷰 · 생성 ${when(review.created)} · 수정 ${when(review.updated)}` : "새 리뷰 (아직 저장하지 않음)");
+  const fields = REVIEW_FIELDS.flatMap(([key, label, rows]) => {
+    const input = Object.assign(document.createElement(rows ? "textarea" : "input"), rows ? { rows } : { type: "text" });
+    input.value = reviewTexts[key];
+    input.oninput = () => { reviewTexts[key] = input.value; };
+    return [Object.assign(document.createElement("label"), { textContent: label }), input];
+  });
+  const save = async id => {
+    const saved = await post("/review", { ...(id ? { id } : {}), ...reviewTexts, state: JSON.parse(JSON.stringify(pick)) });
+    review = { id: saved.id, created: saved.created, updated: saved.updated };
+    openReviews();
+  };
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  actions.append(button("새로 저장", false, () => save(null)),
+                 Object.assign(button("덮어쓰기", false, () => save(review.id)), { disabled: !review }),
+                 button("새 리뷰 시작", false, () => { review = null; reviewTexts = { title: "", memo: "", thinking: "", ai_review: "" }; openReviews(); }),
+                 button("닫기", false, () => box.close()));
+  const saved = document.createElement("div");
+  saved.className = "saved";
+  saved.append(...(list.length ? list.map(r => {
+    const item = document.createElement("div");
+    if (review && r.id === review.id) item.className = "current";
+    item.append(Object.assign(document.createElement("span"), { textContent: `${r.title || "(제목 없음)"} · 생성 ${when(r.created)} · 수정 ${when(r.updated)}` }),
+      button("열기", false, async () => {
+        const data = await (await fetch("/review.json?id=" + encodeURIComponent(r.id))).json();
+        if (!data) return openReviews();
+        review = { id: data.id, created: data.created, updated: data.updated };
+        reviewTexts = Object.fromEntries(REVIEW_FIELDS.map(([k]) => [k, data[k] || ""]));
+        Object.assign(pick, data.state);  // 저장할 때 없던 설정은 지금 값 그대로 둔다
+        editing = null;
+        box.close();
+        load();
+      }),
+      button("삭제", false, async () => {
+        if (!confirm(`'${r.title || "(제목 없음)"}' 리뷰를 지울까요?`)) return;
+        await post("/review/delete", { id: r.id });
+        if (review && review.id === r.id) review = null;
+        openReviews();
+      }));
+    return item;
+  }) : [small("저장한 리뷰가 없습니다. (records/reviews/에 저장됩니다)")]));
+  box.replaceChildren(h, status, ...fields, actions, saved);
+}
+document.getElementById("review-button").onclick = openReviews;
+
+load();
+</script>
+</body>
+</html>

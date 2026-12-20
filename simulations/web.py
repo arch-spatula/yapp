@@ -13,16 +13,20 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from pokerkit import ChipsPushing, Folding, HandHistory, HoleCardsShowingOrMucking, HoleDealing, State
 
-from bots.styles import MAJOR_WEIGHT, STYLES
+from bots.styles import LABELS, MAJOR_LABELS
 from simulations.cash import run_cash
-from simulations.hand import CHIP_UNIT
+from simulations.hand import CHIP_UNIT, record_path
 from simulations.human import HumanPlayer, blinds_text, dead_small_blind, position
+from simulations import reviews
+from simulations.range_table import range_view
 from simulations.tournament import load_structure, make_bots, run_tournament
 
 PAGE = Path(__file__).with_name("web.html")
+RANGES_PAGE = Path(__file__).with_name("ranges.html")
 
 
 class Hub:
@@ -136,10 +140,18 @@ class WebPlayer(HumanPlayer):
 def serve(hub: Hub, port: int) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path == "/view":
+            url = urlsplit(self.path)
+            if url.path == "/ranges.json":
+                self._send(json.dumps(range_view(url.query), ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            elif url.path == "/ranges":
+                self._send(RANGES_PAGE.read_bytes(), "text/html; charset=utf-8")
+            elif url.path == "/reviews.json":  # 저장한 핸드 리뷰 목록
+                self._json(reviews.listing())
+            elif url.path == "/review.json":  # 리뷰 하나(없으면 null)
+                self._json(reviews.load(parse_qs(url.query).get("id", [""])[0]))
+            elif url.path == "/view":
                 with hub.lock:
-                    view = dict(hub.view, labels=hub.labels, styles=[s.label for s in STYLES],
-                                major_styles=[s.label for s in STYLES if s.weight >= MAJOR_WEIGHT])
+                    view = dict(hub.view, labels=hub.labels, styles=LABELS, major_styles=MAJOR_LABELS)
                     body = json.dumps(view, ensure_ascii=False).encode()
                 self._send(body, "application/json; charset=utf-8")
             else:
@@ -147,6 +159,10 @@ def serve(hub: Hub, port: int) -> ThreadingHTTPServer:
 
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/review":  # 핸드 리뷰 저장(id가 있으면 덮어쓰기)
+                return self._json(reviews.save(data))
+            if self.path == "/review/delete":
+                return self._json({"deleted": reviews.delete(data.get("id", ""))})
             if self.path == "/label":
                 with hub.lock:
                     if data["label"].strip():
@@ -156,6 +172,9 @@ def serve(hub: Hub, port: int) -> ThreadingHTTPServer:
             else:
                 hub.answer(data["version"], data["text"])
             self._send(b"{}", "application/json")
+
+        def _json(self, value):
+            self._send(json.dumps(value, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
         def _send(self, body: bytes, content_type: str):
             self.send_response(200)
@@ -214,7 +233,7 @@ if __name__ == "__main__":
     except (KeyboardInterrupt, EOFError):
         pass
     finally:
-        path = Path("records") / f"{Path(args.structure).stem}-{args.seed}.phhs"
+        path = record_path(args.structure, args.seed)
         path.parent.mkdir(exist_ok=True)
         with path.open("wb") as fp:
             HandHistory.dump_all(hands, fp)
