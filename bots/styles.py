@@ -44,7 +44,7 @@ def board_strength(board: list[str]) -> int:
     return {3: 3, 2: 2 if counts[:2] == [2, 2] else 1}.get(counts[0], 0)
 
 
-KICKER_ONLY = {0, 1, 2, 3, 7}  # 보드와 같은 등급이면 키커 차이뿐인 족보(하이카드, 페어, 투 페어, 트립스, 포카드)
+KICKER_ONLY = {0, 1, 3, 7}  # 보드와 같은 등급이면 키커 차이뿐인 족보(하이카드, 페어, 트립스, 포카드)
 
 
 def made_strength(state: State, player: int) -> int:
@@ -52,17 +52,19 @@ def made_strength(state: State, player: int) -> int:
 
     보드만으로 만든 족보보다 낫지 않으면 0이다. 보드 5장이 다 깔리면 실제 족보 값으로 비교해서,
     보드 스트레이트 위의 더 높은 스트레이트 같은 같은 등급의 더 좋은 패는 인정하고 키커 차이는 인정하지 않는다.
+    투 페어 보드에서는 내 카드가 페어를 이뤄 투 페어가 바뀌었을 때만 인정한다.
     보드 페어 위의 페어·투 페어는 한 등급 내린다.
     """
     hand = state.get_hand(player, 0, 0)
     strength = LABEL_ORDER.index(hand.entry.label)
     board = [repr(c) for c in state.get_board_cards(0)]
-    if len(board) == 5:
-        board_hand = StandardHighHand("".join(board))
-        same = strength == LABEL_ORDER.index(board_hand.entry.label)
-        if same and (strength in KICKER_ONLY or hand <= board_hand):
+    board_hand = StandardHighHand("".join(board)) if len(board) == 5 else None
+    board_label = LABEL_ORDER.index(board_hand.entry.label) if board_hand else board_strength(board)
+    if strength == board_label == 2:
+        pairs = {rank for rank, count in Counter(repr(c)[0] for c in hand.cards).items() if count == 2}
+        if not pairs & {repr(c)[0] for c in state.hole_cards[player]}:
             return 0
-    elif strength <= board_strength(board):
+    elif strength == board_label and (board_hand is None or strength in KICKER_ONLY or hand <= board_hand):
         return 0
     board_paired = len({c[0] for c in board}) < len(board)
     if board_paired and strength in (1, 2):

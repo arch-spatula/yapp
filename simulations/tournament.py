@@ -59,6 +59,7 @@ class Table:
     BB는 매 판 다음 사람에게 한 칸씩 간다. SB는 직전 판 BB 자리, 버튼은 직전 판 SB 자리다.
     그 자리가 비었으면 SB 없이(데드 스몰 블라인드), 빈자리에 버튼을 두고(데드 버튼) 진행한다.
     헤즈업이면 BB가 아닌 사람이 버튼이자 SB다.
+    옮겨 온 플레이어가 버튼과 SB 사이(두 자리 포함)에 앉았으면 버튼이 지나갈 때까지 기다린다.
     """
 
     def __init__(self, number: int, players: list[str], size: int):
@@ -67,6 +68,7 @@ class Table:
         # 첫 판이 SB 0번 자리, BB 그다음 사람, 버튼 마지막 사람이 되도록 "직전 판"을 꾸며 둔다.
         self.sb_seat = len(players) - 1
         self.bb_seat = 0
+        self.waiting: set[str] = set()  # 옮겨 와서 아직 한 판도 받지 않은 플레이어
 
     @property
     def players(self) -> list[str]:
@@ -78,26 +80,37 @@ class Table:
 
     def next_hand(self) -> tuple[list[str], bool]:
         """다음 판의 포지션 순서(SB, BB, ..., 버튼)와 데드 스몰 블라인드 여부를 돌려주고 블라인드를 옮긴다."""
+        n = len(self.seats)
         bb = self._next_occupied(self.bb_seat)
+        sb, button = self.bb_seat, self.sb_seat
+        # 버튼부터 SB까지(두 자리 포함)에 앉은 새 플레이어는 이번 판을 쉰다.
+        zone = {(button + k) % n for k in range((sb - button) % n + 1)}
+        resting = {p for p in self.waiting if self.seats.index(p) in zone}
+        if len(self.players) - len(resting) < 3:
+            # 헤즈업이거나, 쉬게 하면 두 명만 남는 경우는 모두 받는다(헤즈업 규칙으로 BB만 번갈아 간다).
+            resting = set()
         if len(self.players) == 2:
             button = self._next_occupied(bb)
             self.sb_seat, self.bb_seat = button, bb
+            self.waiting.clear()
             return [self.seats[bb], self.seats[button]], False
-        sb = self.bb_seat
-        dead_sb = self.seats[sb] is None
+        dead_sb = self.seats[sb] is None or self.seats[sb] in resting
         first = bb if dead_sb else sb
-        n = len(self.seats)
-        order = [self.seats[s % n] for s in range(first, first + n) if self.seats[s % n] is not None]
+        seats = (self.seats[s % n] for s in range(first, first + n))
+        order = [p for p in seats if p is not None and p not in resting]
+        self.waiting -= set(order)
         self.sb_seat, self.bb_seat = sb, bb
         return order, dead_sb
 
     def remove(self, player: str) -> None:
         self.seats[self.seats.index(player)] = None
+        self.waiting.discard(player)
 
     def seat(self, player: str) -> None:
         """옮겨 온 플레이어를 빈자리에 앉힌다.
 
         TDA처럼 다음 판 버튼·SB 자리(와 그 사이)는 피하고, 가장 먼저 BB가 돌아오는 자리에 앉힌다.
+        그런 자리가 없으면 그 사이에 앉히고, next_hand가 버튼이 지나갈 때까지 쉬게 한다.
         """
         n = len(self.seats)
         empty = [s % n for s in range(self.bb_seat + 1, self.bb_seat + 1 + n) if self.seats[s % n] is None]
@@ -106,6 +119,7 @@ class Table:
         blocked = {(self.sb_seat + k) % n for k in range(span + 1)}
         allowed = [s for s in empty if s not in blocked] or empty
         self.seats[allowed[0]] = player
+        self.waiting.add(player)
 
 
 def balance(tables: list[Table], seats: int) -> None:

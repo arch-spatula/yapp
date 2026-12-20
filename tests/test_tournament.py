@@ -100,6 +100,15 @@ class DeadButtonTest(unittest.TestCase):
         self.assertEqual(table.seats.index("Z"), 5)  # BB B 다음 빈자리 중 첫 자리
         self.assertEqual(table.next_hand(), (list("CDEZ"), True))
 
+    def test_moved_player_between_button_and_small_blind_waits(self):
+        table = Table(1, list("ABCDEF"), 9)
+        for _ in range(6):
+            table.next_hand()  # 마지막 판: SB F(5번), BB A(0번), 버튼 E
+        table.seat("N")  # 빈자리 6~8번이 모두 다음 판 버튼 F와 SB A 사이다
+        self.assertEqual(table.seats.index("N"), 6)
+        self.assertEqual(table.next_hand(), (list("ABCDEF"), False))  # N은 쉬고 버튼은 F
+        self.assertEqual(table.next_hand(), (list("BCDEFNA"), False))  # 버튼이 지나가면 N도 받는다
+
 
 class TournamentTest(unittest.TestCase):
     def check(self, name, players, seed):

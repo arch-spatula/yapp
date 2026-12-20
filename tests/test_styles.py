@@ -81,6 +81,8 @@ class MadeStrengthTest(unittest.TestCase):
         self.assertEqual(self.strength("TcJd", "5s6h7d8c9s"), 4)  # 보드 스트레이트 위의 넛 스트레이트
         self.assertEqual(self.strength("As2d", "KsQs9s5s3s"), 5)  # 보드 플러시 위의 넛 플러시
         self.assertEqual(self.strength("3h4d", "2s2h2d3c3s"), 6)  # 33322 > 보드 22233
+        self.assertEqual(self.strength("QcQd", "5s5h4d4cAs"), 1)  # 투 페어 보드 위의 더 높은 투 페어(보드 페어라 한 등급 내림)
+        self.assertEqual(self.strength("QcQd", "5s5h4d4c"), 1)  # 보드 4장도 같다
 
 
 class StyleBehaviorTest(unittest.TestCase):
