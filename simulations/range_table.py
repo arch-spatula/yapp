@@ -11,17 +11,20 @@
 구한다(둘 다 읽음으로 넓히거나 좁히고, 내 카드가 막는 콤보를 뺀다). 에퀴티는 simulations/equity.json(몬테카를로) 표다.
 상대 레인지를 고정하면 블러프가 끝없이 늘어나므로 균형으로 묶는다: 블러프 비율(블러프 ÷ 레이즈 콤보)은 받는 사람의
 팟 오즈(콜할 금액 ÷ 콜한 뒤 팟)까지만 두고, 그 안에서 EV가 높은 후보부터 채운다(마지막 핸드는 빈도를 섞는다).
+오픈도 같은 방식이되(맞서는 사람은 계속 레인지가 가장 넓은 자리) 레인지를 넓히지 않고 기준 표의 가장 약한 쪽을 그만큼 블러프로 바꾼다.
+실현율에는 플레이어빌리티(수딧·커넥터는 높게, 오프수트·갭은 낮게) 배율을 곱한다.
 레인지 유형(리니어·머지드·폴러라이즈드·컨덴스드)은 range_shape가 핸드 강도 순서로 정한다. 밸류의 가장 약한 쪽은 레이즈와 콜, 콜의 가장 약한 쪽은
 콜과 폴드를 섞는다. 실현율·레이즈 크기·기준 표는 가정이고, 상대 레인지를 고정한 한 단계 계산이라 균형(내시) 해는 아니다.
 """
 
+import math
 import tomllib
 from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from bots.ranges import GRID, ORDER, RANGES, chen, combos, parse, scale
+from bots.ranges import GRID, ORDER, RANGES, RANKS, chen, combos, parse, scale
 from bots.styles import (BALANCED_REG, BASE_STYLES, DEPTHS, FISH, GLASS_CANNON, LAG, MANIAC, NIT, OPENER_GROUP, PUSH,
                          SEATS_FROM_BUTTON, SQUEEZE_PER_CALLER, STATION, TAG, TIGHT_PASSIVE, TRAITS, WHALE, Style,
                          combine, depth_label, stack_depth, style_range, vs_open_key)
@@ -64,6 +67,12 @@ FACTOR_LIMITS = (0.4, 2.0)  # 상대에 맞춘 조정 배율의 범위
 # 섞는 빈도(가정): 블러프 레이즈, 밸류의 가장 약한 쪽 레이즈, 콜의 가장 약한 쪽 콜, 오픈의 가장 약한 쪽 오픈
 VALUE_EDGE_FREQ, CALL_EDGE_FREQ, OPEN_EDGE_FREQ = 0.6, 0.5, 0.5
 REALIZATION = {"IP": 0.9, "OOP": 0.75}  # 콜받고 플랍을 보면 에퀴티를 이만큼만 실현한다고 본다(가정). 올인은 1.
+# 플레이어빌리티: 수딧·커넥터는 플랍 뒤 에퀴티를 더 잘 실현하고 오프수트·갭이 큰 핸드는 덜 실현한다(가정, 실현율에 곱한다).
+SUITED, OFFSUIT = 1.1, 0.85
+GAP_PLAY = {0: 1.05, 1: 1.05, 2: 1.0}  # 두 카드 사이 빈 랭크 수 → 배율(그보다 크면 GAP_WIDE)
+GAP_WIDE = 0.95
+PRE_MIX = 0.006  # 프리플랍 블러프·오픈 빈도 섞기의 폭(τ = 팟 × 이 값, BB). 클수록 경계 근처를 넓게 섞는다(가정)
+MIN_FREQ = 0.05  # 이보다 낮은 빈도는 0으로 본다
 JAM_SPR = 3  # 포스트플랍에서 남은 스택이 팟의 이만큼보다 크면 올인을 추천하지 않는다
 JAM_SHARE = 0.4  # 레이즈 크기가 스택의 이만큼 이상이면 올인으로 바꾼다
 OVERCALL_PER_CALLER = 0.8  # 콜러가 한 명 늘 때마다 오버콜 폭을 이 배로 좁힌다(가정)
@@ -542,6 +551,41 @@ def responders(t: Table, actor: Seat, depth: str) -> list[Responder]:
     return result
 
 
+def playability(hand: str) -> float:
+    """실현율 배율. 페어는 1."""
+    if len(hand) == 2:
+        return 1.0
+    gap = RANKS.index(hand[1]) - RANKS.index(hand[0]) - 1
+    return (SUITED if hand.endswith("s") else OFFSUIT) * GAP_PLAY.get(gap, GAP_WIDE)
+
+
+def soft_fill(evs: dict[str, float], target: float, tau: float) -> dict[str, float]:
+    """EV가 0보다 큰 핸드에 빈도 = 시그모이드((EV − θ) ÷ τ)를 주고, 콤보 수 합이 target이 되도록 θ를 맞춘다.
+    EV가 경계(θ)에 가까운 핸드일수록 빈도를 섞는다. MIN_FREQ 미만은 뺀다(그만큼 합이 조금 줄어든다)."""
+    pos = {h: ev for h, ev in evs.items() if ev > 0}
+    if not pos or target <= 0:
+        return {}
+
+    def freqs(theta):
+        return {h: 1 / (1 + math.exp(-max(-50.0, min(50.0, (ev - theta) / tau)))) for h, ev in pos.items()}
+    lo, hi = min(pos.values()) - 20 * tau, max(pos.values()) + 20 * tau
+    for _ in range(50):
+        mid = (lo + hi) / 2
+        if sum(combos(h) * f for h, f in freqs(mid).items()) > target:
+            lo = mid
+        else:
+            hi = mid
+    return {h: round(f, 2) for h, f in freqs((lo + hi) / 2).items() if f >= MIN_FREQ}
+
+
+def facing(t: Table, people: list) -> "Responder | None":
+    """내 레이즈와 맞설 사람: 마지막 레이저, 레이저가 없으면(오픈) 계속하는 레인지가 가장 넓은 자리(보통 BB)."""
+    if not people:
+        return None
+    last = next((r for r in people if t.raisers and r.seat.name == t.raisers[-1]), None)
+    return last or max(people, key=lambda r: sum(map(combos, r.reraise | r.call)))
+
+
 def raise_ev(hand: str, t: Table, actor: Seat, to: float, jam: bool, people: list[Responder]) -> float:
     """hand로 to까지 레이즈했을 때의 EV(BB, 폴드 = 0 기준). 받는 사람이 여럿이면 마지막 레이저와 맞선다고 본다."""
     risk = to - t.bets[actor.name]
@@ -549,7 +593,7 @@ def raise_ev(hand: str, t: Table, actor: Seat, to: float, jam: bool, people: lis
     for r in people:
         held = weight(r.range, hand)
         fold_all *= 1 - (weight(r.reraise | r.call, hand) / held if held else 0)
-    main = next((r for r in people if t.raisers and r.seat.name == t.raisers[-1]), people[0] if people else None)
+    main = facing(t, people)
     if main is None:
         return t.pot
     cont = weight(main.reraise | main.call, hand)
@@ -559,7 +603,7 @@ def raise_ev(hand: str, t: Table, actor: Seat, to: float, jam: bool, people: lis
     p_call = weight(calls, hand) / cont
     p_reraise = 1 - p_call
     called_pot = t.pot + risk + min(to, t.total[main.seat.name]) - t.bets[main.seat.name]
-    realize = 1.0 if jam else REALIZATION["IP" if actor.index > main.seat.index else "OOP"]
+    realize = 1.0 if jam else REALIZATION["IP" if actor.index > main.seat.index else "OOP"] * playability(hand)
     return fold_all * t.pot + (1 - fold_all) * (p_call * (equity_vs(hand, calls) * realize * called_pot - risk)
                                                  - p_reraise * risk)
 
@@ -637,7 +681,10 @@ def strategy_for(t: Table, actor: Seat, depth: str, ante_f: float):
             details.append(f"뒤에 남은 {len(behind)}명의 디펜스가 기준의 {defend:.2f}배 → 오픈 ×{factor:.2f}")
         hands = scale(parse(RANGES["open"][actor.key]), D["open"] * factor * ante_f)
         edge = weakest(hands)
-        return ({h: (OPEN_EDGE_FREQ if h in edge else 1.0, 0.0) for h in hands}, frozenset(), {}, notes, details, "오픈")
+        strategy = {h: (OPEN_EDGE_FREQ if h in edge else 1.0, 0.0) for h in hands}
+        bluff, evs = (add_bluffs(t, actor, depth, strategy, hands, raise_option, notes, details, keep_size=True)
+                      if raise_option else (frozenset(), {}))
+        return strategy, bluff, evs, notes, details, "오픈"
 
     # 레이즈를 받았다. 밸류·콜은 기준 표에서, 넓게 공격하는 상대에게는 넓게 받는다.
     _, name, _ = node(actor, t.raisers, len(t.callers), by_name)
@@ -662,25 +709,36 @@ def strategy_for(t: Table, actor: Seat, depth: str, ante_f: float):
         details.append("올인을 받아 다시 올릴 수 없습니다: 밸류는 콜, 나머지는 폴드")
         return {h: (0.0, 1.0) for h in call}, frozenset(), {}, notes, details, name + " · 올인"
 
-    # 블러프: 밸류·콜이 아닌 모든 핸드의 레이즈 EV를 계산해 0보다 큰 핸드를 후보로 두고,
-    # 받는 사람의 팟 오즈만큼의 블러프 비율(균형)까지 EV가 높은 후보부터 채운다.
+    strategy = mix(value, call - value)
+    bluff, evs = add_bluffs(t, actor, depth, strategy, value | call, raise_option, notes, details)
+    return strategy, bluff, evs, notes, details, name
+
+
+def add_bluffs(t: Table, actor: Seat, depth: str, strategy: dict, taken, raise_option: dict, notes: list, details: list,
+               keep_size: bool = False):
+    """블러프: taken(밸류·콜)이 아닌 모든 핸드의 레이즈 EV를 계산해 0보다 큰 핸드를 후보로 두고,
+    받는 사람의 팟 오즈만큼의 블러프 비율(균형)까지 EV가 높은 후보부터 strategy에 채운다. (블러프 핸드, 후보 EV).
+    keep_size면(오픈) 레인지를 넓히지 않고, 모든 핸드를 레이즈 EV로 섞어 기준 표 크기만큼 연다."""
     people = responders(t, actor, depth)
     jam = raise_option["token"] == "a"
     to = raise_option["to"]
-    evs = {h: raise_ev(h, t, actor, to, jam, people) for h in GRID_HANDS if h not in value and h not in call}
-    strategy = mix(value, call - value)
-    to_call = min(to, t.total[last.name]) - t.bets[last.name]
+    main = facing(t, people)
+    if main is None:
+        return frozenset(), {h: raise_ev(h, t, actor, to, jam, people) for h in GRID_HANDS if h not in taken}
+    to_call = min(to, t.total[main.seat.name]) - t.bets[main.seat.name]
     share = to_call / (t.pot + to - t.bets[actor.name] + to_call)  # 받는 사람의 팟 오즈 = 균형 블러프 비율
-    budget = sum(combos(h) * f[0] for h, f in strategy.items()) * share / (1 - share)
-    bluff = set()
-    for hand in sorted((h for h, ev in evs.items() if ev > 0), key=lambda h: -evs[h]):
-        if budget <= 0:
-            break
-        freq = min(1.0, budget / combos(hand))
-        strategy[hand] = (round(freq, 2), 0.0)
-        bluff.add(hand)
-        budget -= combos(hand) * freq
-    bluff = frozenset(bluff)
+    before = sum(combos(h) * f[0] for h, f in strategy.items())
+    original = frozenset(strategy)
+    tau = PRE_MIX * t.pot
+    if keep_size:  # 오픈: 모든 핸드를 레이즈 EV로 섞어 기준 표 크기만큼 연다(표 밖에서 들어온 핸드가 블러프)
+        all_evs = {h: raise_ev(h, t, actor, to, jam, people) for h in GRID_HANDS}
+        strategy.clear()
+        strategy.update({h: (f, 0.0) for h, f in soft_fill(all_evs, before, tau).items()})
+        evs = {h: ev for h, ev in all_evs.items() if h not in original}
+    else:  # 밸류·콜이 아닌 후보를 레이즈 EV로 섞어 팟 오즈만큼의 블러프를 넣는다
+        evs = {h: raise_ev(h, t, actor, to, jam, people) for h in GRID_HANDS if h not in taken}
+        strategy.update({h: (f, 0.0) for h, f in soft_fill(evs, before * share / (1 - share), tau).items()})
+    bluff = frozenset(h for h, f in strategy.items() if h not in original and f[0])
     candidates = sum(ev > 0 for ev in evs.values())
     fold_all = 1.0
     for r in people:
@@ -688,8 +746,9 @@ def strategy_for(t: Table, actor: Seat, depth: str, ante_f: float):
     notes.append(f"모두 폴드 {fold_all:.0%} · +EV 후보 {candidates}개 중 블러프 {len(bluff)}개")
     details.append(f"{raise_option['label']}에 받는 {len(people)}명이 모두 폴드할 확률 {fold_all:.0%}(카드 제거 전). "
                    f"밸류·콜이 아닌 {len(evs)}개 핸드 가운데 레이즈 EV가 0보다 큰 후보 {candidates}개를, "
-                   f"받는 사람의 팟 오즈({share:.0%})만큼의 블러프 비율까지 EV 순으로 넣었다.")
-    return strategy, bluff, evs, notes, details, name
+                   f"받는 사람({main.seat.name})의 팟 오즈({share:.0%})만큼의 블러프 비율까지 EV에 따라 빈도를 섞어 넣었다"
+                   + (" (오픈은 모든 핸드를 EV로 섞어 기준 표 크기만큼 연다)." if keep_size else "."))
+    return bluff, evs
 
 
 GRID_HANDS = [hand for row in GRID for hand in row]
