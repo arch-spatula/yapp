@@ -49,6 +49,7 @@ POSTFLOP_SHARE = 0.5  # 포스트플랍 문제의 비율
 STOP = {False: 0.2, True: 0.5}  # 결정마다 여기서 문제를 낼 확률(프리플랍, 포스트플랍). 프리플랍은 낮춰 UTG만 나오지 않게 한다
 FOLLOW_TRIES = 6  # 이어 풀기: 내 액션에 모두 폴드해 프리플랍에서 끝나면 상대 응답을 이만큼 다시 굴려 누군가 따라오게 한다(연습용)
 FOLD_WEIGHT = 0.15  # 내 핸드를 뽑을 때 늘 폴드하는 핸드의 가중치(플레이하는 핸드는 1)
+SIZE_CLOSE = 0.1  # 레인지 평균 EV가 추천 크기와 이 비율 안이면 '괜찮은 크기'(모델이 정밀하지 않아 한 크기만 정답으로 보지 않는다)
 MIXED = 0.05  # 이 빈도 이상이면 허용
 SET_MINE = 0.05  # 셋 마이닝: 콜 금액이 유효 스택의 이 비율 미만일 때만 보기로 낸다(셋이 맞으면 크게 받을 스택이 남아 있을 때)
 RANGE_BET = 75  # 레인지의 이 %(콤보) 이상이 벳하면 레인지 벳
@@ -202,7 +203,7 @@ def view_of(data: dict) -> dict:
     return {
         "size": len(data["seats"]), "start": data["start"], "pot": data["pot"], "street": data.get("street") or "프리플랍",
         "effective": data.get("effective"), "depth_label": data.get("depth_label"), "spot": data.get("spot") or data.get("end", ""),  # 핸드가 끝난 노드엔 spot 대신 end(끝난 사유)
-        "seats": [{k: s[k] for k in ("name", "seat", "stack", "bet", "folded", "allin", "button")} for s in data["seats"]],
+        "seats": [{k: s[k] for k in ("name", "seat", "stack", "left", "bet", "folded", "allin", "button")} for s in data["seats"]],
         # 액션 트리(레인지 표처럼 칩으로 그린다): 자리·표시·토큰(폴드·레이즈 색), 포스트플랍은 스트리트도
         "history": [{k: h[k] for k in ("seat", "label", "token")} for h in data["history"]],
         "post_history": [{k: h[k] for k in ("seat", "label", "token", "street")} for h in data.get("post_history", [])],
@@ -222,7 +223,8 @@ def answer_of(rng: random.Random, data: dict, cls: str, combo: str, board: list,
         freq["passive"] += freq.pop("fold")
     choices = [{"token": o["token"], "key": kind_of(o["token"]), "label": o["label"]} for o in data["options"]]
     best = max(freq, key=freq.get)
-    shown = pick_statements(rng, statements(data, cls, combo, board, best, f))
+    # 레인지 모양·벳 비율은 레인지 전체(open_data) 기준이다. data는 내 핸드 하나만 넣고 계산한 것이라 모양이 없다
+    shown = pick_statements(rng, statements(open_data, cls, combo, board, best, f))
     sizes = open_data.get("bet_sizes") or []  # 크기는 레인지 전체 기준(핸드 하나로 고르면 레인지마다 크기가 갈린다)
     # 추천 크기: 포스트플랍은 레인지 평균 EV가 가장 큰 크기(★, 벳하는 핸드가 있을 때), 프리플랍은 모델의 레이즈 크기
     recommended = next((z["label"] for z in sizes if z["best"]), None) if data.get("street") else data["raise_label"]
@@ -231,13 +233,16 @@ def answer_of(rng: random.Random, data: dict, cls: str, combo: str, board: list,
     else:
         size_token = "a" if "올인" in (data["raise_label"] or "") or "r" not in tokens else "r"
     ev = data.get("post_ev", {}).get(cls) if data.get("street") else data.get("ev", {}).get(cls)
+    top = next((z["ev"] for z in sizes if z["token"] == size_token), None) if data.get("street") else None
+    close = [z["token"] for z in sizes if top is not None and "추천 제외" not in z["label"]
+             and z["token"] != size_token and z["ev"] >= top - SIZE_CLOSE * abs(top)]
     return {
         "choices": choices,
         "statements": [{"group": g, "text": t, "truth": ok} for g, t, ok in shown],
         "answer": {"freq": {k: round(v, 2) for k, v in freq.items()}, "best": best, "size": recommended,
-                   "size_token": size_token, "size_ev": {z["token"]: z["ev"] for z in sizes},  # 사이즈별 레인지 평균 EV(포스트플랍)
+                   "size_token": size_token, "size_close": close, "size_ev": {z["token"]: z["ev"] for z in sizes},  # 사이즈별 레인지 평균 EV(포스트플랍)
                    "effective": data.get("effective"),
-                   "shape": data.get("shape", ""), "raise_pct": data.get("raise_pct"), "call_pct": data.get("call_pct"),
+                   "shape": open_data.get("shape", ""), "raise_pct": open_data.get("raise_pct"), "call_pct": open_data.get("call_pct"),
                    "ev": ev, "notes": data.get("notes", []),
                    # 해설의 레인지 표: 이 자리가 지금 들고 있을 핸드마다 [공격, 수동 빈도, 블러프인가] (13×13 순서는 grid)
                    "grid": open_data["grid"],

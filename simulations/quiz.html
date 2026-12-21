@@ -70,6 +70,25 @@
   table.summary { border-collapse: collapse; font-size: 13px; margin: 6px 0; }
   table.summary td, table.summary th { padding: 3px 10px 3px 0; text-align: left; }
   .result p { margin: 4px 0; font-size: 13px; line-height: 1.5; }
+  /* 로딩: 화면을 비우지 않고 스피너만 덮는다(높이가 바뀌지 않게) */
+  .panel.main { position: relative; }
+  .busy { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; gap: 10px;
+          background: #0b0f14b0; border-radius: 10px; font-size: 14px; }
+  .busy[hidden] { display: none; }
+  .spinner { width: 22px; height: 22px; border: 3px solid #ffffff33; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  body.loading #ask, body.loading #result { opacity: .4; pointer-events: none; }
+  /* 지난 내 결정 뒤에 일어난 일(내 액션 · 상대 응답 · 새 카드) */
+  .recap { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 13px; margin: 2px 0 6px; }
+  .recap .title { color: var(--accent); font-weight: 700; margin-right: 2px; }
+  .line .step.new { box-shadow: 0 0 0 2px var(--accent); }
+  .seat .act { display: block; font-size: 10.5px; font-weight: 700; color: #111; background: #f5f0e1; border-radius: 5px; margin-top: 1px; white-space: nowrap; }
+  .seat .act.fold { background: #3a4552; color: #cfd8e3; }
+  /* 제출 뒤 다음 단계(계속·다음 문제)는 액션 바로 아래에 크게 */
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  .bar:empty { display: none; }
+  button.primary { background: var(--accent); color: #111; font-size: 15px; padding: 8px 18px; }
+  .end-banner { font-size: 15px; font-weight: 700; }
 </style>
 </head>
 <body>
@@ -79,11 +98,14 @@
     <span class="muted" id="score"></span>
     <a href="/ranges">레인지 표</a>
   </header>
-  <div class="panel">
+  <div class="panel main">
     <div id="info" class="muted">문제를 만드는 중…</div>
     <div class="table" id="table"><div class="felt"></div><div class="dealer">딜러</div></div>
     <div class="line" id="line"></div>
+    <div class="recap" id="recap"></div>
     <div class="options" id="options"></div>
+    <div class="bar" id="bar"></div>
+    <div class="busy" id="busy"><span class="spinner"></span><span id="busy-text">문제를 만드는 중…</span></div>
   </div>
   <div class="panel" id="ask"></div>
   <div class="panel result" id="result" hidden></div>
@@ -93,6 +115,7 @@
 // 저장은 사용자가 누를 때만 한다(미스클릭이면 '다시 풀기'로 같은 문제를 다시 푼다).
 // 이어 풀기: 제출한 뒤 '계속'을 누르면 고른 액션대로 그 핸드를 리버까지 이어 가며 내 결정마다 푼다.
 let spot = null, choice = null, picked = new Set(), graded = null, log = [], handSaved = false;
+let before = null;  // 지난 내 결정 때의 (지나온 액션 수, 보드 카드 수): 그 뒤로 일어난 일을 보이는 데 쓴다
 const score = { right: 0, total: 0 };
 const SUIT = { s: "♠", h: "♥", d: "♦", c: "♣" };
 const GRADE = { good: "정답", ok: "허용(빈도를 섞는 액션)", bad: "오답" };
@@ -109,17 +132,18 @@ const pct = x => `${Math.round(100 * x)}%`;
 const sized = label => label.replace(/^(벳|레이즈) (\d+)% ([\d.]+)$/, "$1 $3 (팟 $2%)");
 
 function loading(text) {
+  // 화면은 그대로 두고 스피너로 덮는다(내용을 비우면 높이가 바뀌어 어지럽다)
   spot = null; choice = null; picked = new Set(); graded = null;
-  document.getElementById("info").textContent = text;
-  document.getElementById("options").replaceChildren();
-  document.getElementById("ask").replaceChildren();
-  document.getElementById("result").hidden = true;
+  document.getElementById("busy-text").textContent = text;
+  document.getElementById("busy").hidden = false;
+  document.body.classList.add("loading");
 }
 
+const steps = s => [...s.history, ...s.post_history];  // 지나온 액션 전부(프리플랍 + 포스트플랍)
+
 async function next() {
-  document.getElementById("line").replaceChildren();
   loading("문제를 만드는 중… (포스트플랍은 몇 초 걸립니다)");
-  log = []; handSaved = false;
+  log = []; handSaved = false; before = null;
   spot = await (await fetch("/quiz/spot.json")).json();
   render();
 }
@@ -135,7 +159,8 @@ async function proceed() {
   log.push(record());
   handSaved = false;  // 새로 푸는 결정이 생기므로 다시 저장할 수 있다
   const body = JSON.stringify({ state: spot.state, token: c.token });
-  loading(`${c.label} → 진행하는 중… (포스트플랍은 결정마다 몇 초 걸립니다)`);
+  before = { steps: steps(spot).length, board: spot.board.length };
+  loading(`${sized(c.label)} → 상대 응답과 다음 카드를 진행하는 중… (포스트플랍은 몇 초 걸립니다)`);
   spot = await (await fetch("/quiz/hand/act", { method: "POST", headers: { "Content-Type": "application/json" }, body })).json();
   render();
 }
@@ -151,9 +176,42 @@ function render() {
   const table = el("div", { className: "badges" }, badge(`${s.size}인 테이블`), badge(`평균 스택 ${c.avg}BB`),
     ...(s.depth_label && !s.end ? [badge(s.depth_label)] : []), badge(now, "dim"));
   document.getElementById("info").replaceChildren(tournament, table);
+  document.getElementById("busy").hidden = true;
+  document.body.classList.remove("loading");
+  document.getElementById("result").hidden = true;
   renderTable();
   renderLine();
+  renderRecap();
   if (s.end) renderEnd(); else renderAsk();
+}
+
+function renderRecap() {
+  // 지난 내 결정 뒤: 내 액션 → 상대 응답 → 새 카드 → … (스트리트가 바뀌면 그 스트리트에 깔린 카드를 끼운다)
+  const box = document.getElementById("recap");
+  if (!before) return box.replaceChildren();
+  const where = { "플랍": [0, 3], "턴": [3, 4], "리버": [4, 5] };
+  const items = [el("span", { className: "title" }, "지난 결정 뒤:")];
+  let street = null, shown = before.board;
+  steps(spot).slice(before.steps).forEach((h, i) => {
+    if (h.street && h.street !== street && i > 0 && where[h.street] && where[h.street][1] > shown) {
+      items.push(el("span", { className: "arrow" }, "›"), el("span", { className: "street-mark" }, h.street), cards(spot.board.slice(...where[h.street])));
+      shown = where[h.street][1];
+    }
+    street = h.street || street;
+    items.push(el("span", { className: "arrow" }, "›"),
+      el("span", { className: "step" + (h.token === "f" ? " fold" : "rab".includes(h.token[0]) ? " raise" : "") }, `${h.seat === spot.hero ? "나" : h.seat} ${sized(h.label)}`));
+  });
+  if (spot.board.length > shown)  // 아직 액션이 없는 새 스트리트(또는 올인 뒤 런아웃)의 카드
+    items.push(el("span", { className: "arrow" }, "›"), el("span", { className: "street-mark" }, spot.board.length === 5 && shown < 4 ? "런아웃" : spot.street || "보드"),
+               cards(spot.board.slice(shown)));
+  box.replaceChildren(...items);
+}
+
+// 지난 내 결정 뒤에 그 자리가 마지막으로 한 액션(테이블에 보인다)
+function lastActs() {
+  const acts = {};
+  if (before) steps(spot).slice(before.steps).forEach(h => { if (h.seat !== spot.hero) acts[h.seat] = h; });
+  return acts;
 }
 
 function chosen() { return spot.choices.find(c => c.token === choice); }
@@ -162,29 +220,31 @@ function renderEnd() {
   // 핸드 요약: 결정마다 고른 액션·채점·모델이 가장 많이 고르는 액션
   const word = { fold: "폴드", passive: "체크·콜", aggr: "벳·레이즈" };
   const rows = log.map(d => el("tr", {}, el("td", {}, d.street), el("td", {}, sized(d.choice)),
-    el("td", { className: d.grade.action }, GRADE[d.grade.action] + (d.grade.size === false ? " · 크기 다름" : "")),
+    el("td", { className: d.grade.action }, GRADE[d.grade.action] + (d.grade.size === false ? " · 크기 다름" : d.grade.size === "close" ? " · 괜찮은 크기" : "")),
     el("td", { className: "muted" }, `모델: ${d.best === "aggr" && d.size ? sized(d.size) : word[d.best]} 빈도 ${pct(d.freq[d.best])}`),
     el("td", { className: "muted" }, `설명 ${d.grade.right}/${d.grade.statements.length}`)));
-  document.getElementById("options").replaceChildren(el("span", { className: "muted" }, "핸드가 끝났습니다"));
+  document.getElementById("options").replaceChildren(el("span", { className: "end-banner" }, `핸드 끝 — ${spot.spot}`));
+  document.getElementById("bar").replaceChildren(
+    el("button", { className: "primary", onclick: next }, "다음 문제 →"),
+    el("button", { disabled: handSaved || !log.length, onclick: saveHand }, handSaved ? "저장됨" : "핸드 저장"));
   document.getElementById("ask").replaceChildren(
     el("div", { className: "group" }, `핸드 요약 · ${spot.hero} `, cards([spot.combo.slice(0, 2), spot.combo.slice(2)])),
     el("table", { className: "summary" }, el("tr", {}, ...["스트리트", "고른 액션", "채점", "모델", "설명"].map(t => el("th", { className: "muted" }, t))), ...rows),
-    el("div", { className: "row" },
-      el("button", { disabled: handSaved || !log.length, onclick: saveHand }, handSaved ? "저장됨" : "핸드 저장"),
-      el("button", { onclick: next }, "다음 문제")),
     el("p", { className: "muted" }, "연습용: 이어 풀 때 프리플랍에서 모두 폴드하면 상대 응답을 다시 굴려 누군가 따라오게 합니다."));
 }
 
 function renderTable() {
   const s = spot, table = document.getElementById("table"), n = s.seats.length;
-  const items = [table.children[0], table.children[1]];
+  const items = [table.children[0], table.children[1]], acts = lastActs();
   s.seats.forEach(x => {
+    const act = acts[x.name];
     // 딜러(위 가운데)를 한 칸으로 치고 좌석을 시계 방향으로 고르게 놓는다(레인지 표와 같은 배치)
     const angle = -Math.PI / 2 + x.seat * 2 * Math.PI / (n + 1);
     const at = r => [50 + r * 44 * Math.cos(angle), 50 + r * 41 * Math.sin(angle)];
     const place = (node, [px, py]) => { node.style.left = `${px}%`; node.style.top = `${py}%`; items.push(node); return node; };
     place(el("div", { className: "seat" + (x.name === s.hero ? " actor" : "") + (x.folded ? " folded" : "") },
-      el("b", {}, `${x.seat} · ${x.name}`), el("span", { className: "stack" }, `${+x.stack.toFixed(1)}BB`),
+      el("b", {}, `${x.seat} · ${x.name}`), el("span", { className: "stack", title: "뒤에 남은 칩" }, `${+(x.left ?? x.stack).toFixed(1)}BB`),
+      ...(act ? [el("span", { className: "act" + (act.token === "f" ? " fold" : "") }, sized(act.label))] : []),
       ...(x.name === s.hero ? [el("span", { className: "held" }, "나")] : [])), at(1));
     if (x.bet) place(el("span", { className: "chip" + (x.allin ? " allin" : "") }, (x.allin ? "올인 " : "") + +x.bet.toFixed(1)), at(0.55));
     if (x.button) { const [bx, by] = at(0.72); place(el("span", { className: "button-d" }, "D"), [bx - 6, by]); }
@@ -199,8 +259,10 @@ function renderTable() {
 
 function renderLine() {
   // 지나온 액션: 레인지 표의 트리처럼 칩으로 잇고, 스트리트가 바뀌는 곳에 이름을 붙인다
+  const all = steps(spot);
   const step = h => [el("span", { className: "arrow" }, "›"),
-    el("span", { className: "step" + (h.token === "f" ? " fold" : "rab".includes(h.token[0]) ? " raise" : "") }, `${h.seat} ${sized(h.label)}`)];
+    el("span", { className: "step" + (h.token === "f" ? " fold" : "rab".includes(h.token[0]) ? " raise" : "")
+                 + (before && all.indexOf(h) >= before.steps ? " new" : "") }, `${h.seat} ${sized(h.label)}`)];
   const post = spot.post_history;
   document.getElementById("line").replaceChildren(el("span", { className: "street-mark" }, "프리플랍"),
     ...(spot.history.length ? spot.history.flatMap(step) : [el("span", { className: "muted" }, " (처음)")]),
@@ -218,7 +280,8 @@ function renderAsk() {
       const answer = shows && c.key === a.best;
       return el("button", { className: c.key + (choice === c.token ? " on" : "") + (answer ? " answer" : ""), disabled: done,
                             onclick: () => { choice = c.token; renderAsk(); } },
-                sized(c.label), ...(shows ? [el("small", {}, (answer ? "★ 정답 · " : "") + `빈도 ${pct(a.freq[c.key] || 0)}`)] : []));
+                sized(c.label), ...(shows ? [el("small", {}, (answer ? "★ 정답 · " : "") + `빈도 ${pct(a.freq[c.key] || 0)}`)]
+                                    : a && (a.size_close || []).includes(c.token) ? [el("small", {}, "괜찮은 크기")] : []));
     }));
   const statements = spot.statements.flatMap((x, i) => {
     const box = el("input", { type: "checkbox", checked: picked.has(i), disabled: done,
@@ -234,17 +297,21 @@ function renderAsk() {
       el("button", { disabled: done || !choice, onclick: submit }, "제출"),
       el("button", { disabled: !done, onclick: () => { score.total--; if (graded.action === "good") score.right--; graded = null; choice = null; picked = new Set();
                                                         document.getElementById("result").hidden = true; showScore(); renderAsk(); } }, "다시 풀기 (미스클릭)"),
-      el("button", { disabled: !done, onclick: proceed }, "계속 →"),  // 고른 액션대로 이 핸드를 이어 간다
       el("button", { disabled: !done || handSaved, onclick: saveHand }, handSaved ? "저장됨" : "저장"),  // 지금까지 푼 결정을 핸드로 저장
       el("button", { onclick: next }, "다음 문제")));
+  // 제출 뒤: 고른 액션대로 이어 가는 버튼을 액션 바로 아래에 크게
+  document.getElementById("bar").replaceChildren(...(done ? [
+    el("button", { className: "primary", onclick: proceed }, `계속 → ${sized(chosen().label)}(으)로 진행`),
+    el("span", { className: "muted" }, "상대 응답과 다음 카드를 보고 이어서 풉니다")] : []));
 }
 
 function submit() {
   const a = spot.answer, c = chosen(), f = a.freq[c.key] || 0, top = a.freq[a.best];
   const action = f === top ? "good" : f >= 0.05 ? "ok" : "bad";
   const statements = spot.statements.map((x, i) => picked.has(i) === x.truth);
-  // 사이즈: 벳·레이즈를 골랐으면 추천 사이즈와 같은지(채점 등급과는 따로 보인다)
-  const size = c.key === "aggr" && a.size_token ? c.token === a.size_token : null;
+  // 크기: 벳·레이즈를 골랐으면 추천 크기와 같은지(true), 레인지 평균 EV 차이가 작은 크기인지("close"), 아닌지(false).
+  // 채점 등급과는 따로 보인다
+  const size = c.key === "aggr" && a.size_token ? (c.token === a.size_token || ((a.size_close || []).includes(c.token) && "close")) : null;
   graded = { action, size, statements, right: statements.filter(Boolean).length };
   score.total++; if (action === "good") score.right++;
   showScore(); renderAsk(); renderResult();
@@ -256,14 +323,16 @@ function renderResult() {
   const a = spot.answer, word = { fold: "폴드", passive: spot.choices.find(c => c.key === "passive").label, aggr: aggr(a) };
   const freqs = Object.keys(a.freq).map(k => `${word[k]} 빈도 ${pct(a.freq[k])}`).join(" · ");
   const c = chosen(), ev = a.size_ev || {};
-  const sizeText = graded.size === null ? null : graded.size ? `크기: ${sized(c.label)} — 추천 크기입니다`
-    : `크기: ${sized(c.label)} — 추천은 ${sized(a.size)}` + (ev[c.token] != null && ev[a.size_token] != null ? ` (레인지 평균 EV ${ev[c.token]} vs ${ev[a.size_token]}BB)` : "");
+  const evText = ev[c.token] != null && ev[a.size_token] != null ? ` (레인지 평균 EV ${ev[c.token]} vs ${ev[a.size_token]}BB)` : "";
+  const sizeText = graded.size === null ? null : graded.size === true ? `크기: ${sized(c.label)} — 추천 크기입니다`
+    : graded.size === "close" ? `크기: ${sized(c.label)} — 괜찮은 크기입니다. 추천 ${sized(a.size)}와 EV 차이가 작습니다` + evText
+    : `크기: ${sized(c.label)} — 추천은 ${sized(a.size)}` + evText;
   const box = document.getElementById("result");
   box.hidden = false;
   box.replaceChildren(
     el("p", {}, el("b", { className: graded.action }, GRADE[graded.action]), ` — 고른 액션: ${sized(c.label)} (빈도 ${pct(a.freq[c.key] || 0)}) · 정답: ${word[a.best]} (빈도 ${pct(a.freq[a.best])})`),
     el("p", {}, `모델 빈도: ${freqs}`),
-    ...(sizeText ? [el("p", { className: graded.size ? "good" : "ok" }, sizeText)] : []),
+    ...(sizeText ? [el("p", { className: graded.size === true ? "good" : "ok" }, sizeText)] : []),
     el("p", {}, stackText()),
     el("p", {}, tournamentText()),
     el("p", {}, `설명 ${graded.right} / ${spot.statements.length}개 맞힘`),

@@ -74,6 +74,7 @@ GAP_WIDE = 0.95
 PRE_MIX = 0.006  # 프리플랍 블러프·오픈 빈도 섞기의 폭(τ = 팟 × 이 값, BB). 클수록 경계 근처를 넓게 섞는다(가정)
 MIN_FREQ = 0.05  # 이보다 낮은 빈도는 0으로 본다
 JAM_SPR = 3  # 포스트플랍에서 남은 스택이 팟의 이만큼보다 크면 올인을 추천하지 않는다
+OVERBET = 100  # 팟의 이 %보다 큰 벳은 벳 레인지가 폴러라이즈드(넛 + 블러프)일 때만 추천한다
 JAM_SHARE = 0.4  # 레이즈 크기가 스택의 이만큼 이상이면 올인으로 바꾼다
 OVERCALL_PER_CALLER = 0.8  # 콜러가 한 명 늘 때마다 오버콜 폭을 이 배로 좁힌다(가정)
 
@@ -908,7 +909,8 @@ def range_view(query: str) -> dict:
         if pay else None,
         "line": [h["token"] for h in history], "history": history, "end": end, "pot": table.pot,
         "actor": actor.name if actor else None,
-        "seats": [{"name": s.name, "seat": s.index + 1, "stack": s.stack, "early": bool(early) and s.name not in late,
+        "seats": [{"name": s.name, "seat": s.index + 1, "stack": s.stack, "left": round(table.total[s.name] - table.bets[s.name], 1),  # left: 뒤에 남은 칩
+                   "early": bool(early) and s.name not in late,
                    "read": s.read.name, "label": s.read.label, "bet": table.bets[s.name],
                    "folded": s.name in table.folded, "allin": table.bets[s.name] >= table.total[s.name],
                    "button": s.key in ("BTN", "BTN/SB")} for s in seats],
@@ -1071,6 +1073,7 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
         seat["folded"] = seat["folded"] or seat["name"] in p.folded
         if seat["name"] in p.left:
             seat["allin"] = p.left[seat["name"]] <= 0
+            seat["left"] = round(p.left[seat["name"]], 1)
     # 다음 스트리트 카드를 기다리면, 정확히 골라야 하는 보드 칸 번호(트리에서 바로 고르게)
     waiting = actor is None and len(p.alive()) > 1 and "쇼다운" not in end
     need = list(range(0 if p.street == 0 else 2 + p.street, 3 + p.street)) if waiting and exact < 3 + p.street else []  # 그 스트리트 칸 전부
@@ -1091,15 +1094,25 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
                 icm_notes.append(f"ICM 리스크 프리미엄 ×{b:.2f} ({who}와 맞설 때 잃는 칩이 얻는 칩보다 {b:.2f}배 무겁다)")
     # 추천 크기: 총 EV가 가장 큰 크기. 어느 크기에서도 벳·레이즈하는 핸드가 없으면 추천하지 않는다.
     # 한 스트리트만 보는 계산은 뒤 스트리트의 가치를 빼먹어 올인을 과대평가하므로, SPR이 JAM_SPR보다 크면 올인은 추천에서 뺀다.
+    # 오버벳도 같은 까닭(뒤 스트리트의 가치·임플라이드 오즈를 빼먹어 지금 크게 거는 쪽이 부풀려진다)으로, 벳 레인지가 폴러라이즈드일
+    # 때만 추천한다. 머지드·리니어 레인지로 오버벳하는 건 일반적인 라인이 아니다
     mine = p.bets.get(actor, 0.0)
     deep = p.left[actor] > JAM_SPR * p.pot
-    allowed = {o["to"] for o in acts if o["kind"] == "aggr" and not (deep and o["to"] - mine >= p.left[actor])}
+    own = class_view(held.get(actor) or public[actor])
+    weights = {h: combos(h) * own.get(h, 0) for h in own}
+
+    def polar(to):
+        r = results[to]
+        active = {h: weights.get(h, 0) * sum(f) for h, f in r["strategy"].items()}
+        return range_shape({h: weights.get(h, 0) * f[0] for h, f in r["strategy"].items()}, active, r["equity"]) == "폴러라이즈드"
+
+    allowed = {o["to"] for o in acts if o["kind"] == "aggr" and not (deep and o["to"] - mine >= p.left[actor])
+               and not ((o.get("pct") or 0) > OVERBET and o["to"] in results and not polar(o["to"]))}
     attacking = {k: r for k, r in results.items() if k in allowed and any(f[0] for f in r["strategy"].values())}
     recommended = max(attacking or results, key=lambda k: results[k]["total"])
     by_token = {o["token"]: o for o in acts if o["kind"] == "aggr"}
     view = by_token.get(params.get("view", ""), {}).get("to", recommended)
     chosen = results.get(view, results[recommended])
-    own = class_view(held.get(actor) or public[actor])
     weights = {h: combos(h) * own.get(h, 0) for h in chosen["strategy"]}
     total = sum(weights.values()) or 1
     aggr_pct = sum(weights[h] * f[0] for h, f in chosen["strategy"].items()) / total
@@ -1114,7 +1127,8 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
         "view": view_option["token"] if view_option else None,
         "strategy": {h: {"raise": f[0], "call": f[1], "bluff": h in chosen["bluff"]} for h, f in chosen["strategy"].items()},
         "post_ev": {h: list(v) for h, v in chosen["ev"].items()},
-        "bet_sizes": [{"token": o["token"], "label": o["label"] + ("" if o["to"] in allowed else " (SPR>3, 추천 제외)"),
+        "bet_sizes": [{"token": o["token"], "label": o["label"] + ("" if o["to"] in allowed else " (오버벳: 폴러라이즈드 아님, 추천 제외)"
+                                                               if (o.get("pct") or 0) > OVERBET else " (SPR>3, 추천 제외)"),
                        "ev": round(results[o["to"]]["total"], 2),
                    "best": o["to"] == recommended and bool(attacking)} for o in acts if o["kind"] == "aggr" and o["to"] in results],
         "raise_pct": round(100 * aggr_pct), "call_pct": round(100 * pass_pct),

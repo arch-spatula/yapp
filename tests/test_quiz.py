@@ -1,4 +1,5 @@
 import json
+import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -85,6 +86,22 @@ class QuizTest(unittest.TestCase):
         # 체크할 수 있는 자리(포스트플랍 첫 액션)엔 폴드 이유가 없다
         flop = quiz.range_view("size=6&start=50&line=f,f,r,f,f,c&board=Kh,7d,2c")
         self.assertNotIn("폴드 이유", {g for g, _, _ in quiz.statements(flop, "72o", "7s2d", ["Kh", "7d", "2c"], "passive", {"raise": 0, "call": 1})})
+
+    def test_overbet_only_for_polarized_range_and_close_sizes(self):
+        # HJ 오픈·BB 콜, Q♠6♦5♦에 BB 체크. 레인지 전체로는 머지드라 오버벳(150%)은 추천에서 빠지고 팟 100%가 추천.
+        # 66(셋)은 그 크기로 벳하고, 레인지 평균 EV 차이가 작은 다른 크기(75% 등)는 '괜찮은 크기'
+        base = {"size": 9, "start": 89, "stacks": {}, "info": {}}
+        line, board, post = ["f", "f", "f", "f", "r", "f", "f", "f", "c"], ["5d", "6d", "Qs"], ["x"]
+        data = quiz.range_view(quiz.query(base, line, board, post))
+        overbets = [z for z in data["bet_sizes"] if "오버벳" in z["label"]]
+        self.assertTrue(overbets)
+        self.assertFalse(any(z["best"] for z in overbets))
+        spot = quiz.hero_spot(random.Random(1), base, line, board, post, data, "6h6c")
+        a = spot["answer"]
+        self.assertEqual((a["best"], a["size_token"]), ("aggr", "b5.5"))
+        self.assertIn("b4.1", a["size_close"])
+        self.assertNotIn("b8.2", a["size_close"])  # 추천에서 뺀 오버벳은 EV가 높아도 괜찮은 크기가 아니다
+        self.assertTrue(a["shape"].startswith("벳: 머지드"))  # 해설의 레인지 모양은 레인지 전체 기준
 
     def test_continue_a_spot_to_the_end(self):
         step = quiz.make_spot(4)  # 문제를 푼 뒤 고른 액션대로 이어 풀 수 있다
