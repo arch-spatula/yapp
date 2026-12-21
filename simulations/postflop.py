@@ -12,7 +12,6 @@
 """
 
 import math
-import random
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -24,7 +23,7 @@ BET_SIZES = [20, 25, 33, 50, 66, 75, 100, 120, 150]  # 팟 대비 %
 REALIZATION = {"IP": 0.9, "OOP": 0.75}
 MIX = 0.1  # 두 액션의 EV 차이가 팟의 이만큼이면 약 73:27로 섞는다(시그모이드, 가정). 순수 전략은 레인지를 너무 갈라 놓는다.
 ROUNDS = 2  # 벳 레인지와 상대 대응을 이만큼 주고받아 맞춘다
-FLOP_RUNOUTS = 40  # 플랍에서 턴·리버를 이만큼 뽑아 센다(턴은 남은 리버 카드 전부, 리버는 그대로)
+RIVER_SHIFT = 17  # 플랍 런아웃: 남은 카드 i를 턴, i+RIVER_SHIFT를 리버로 짝지어 센다(턴은 남은 리버 카드 전부, 리버는 그대로)
 VALUES = {r: 14 - i for i, r in enumerate("AKQJT98765432")}
 
 
@@ -90,8 +89,9 @@ class Runouts:
         elif need == 1:
             self.runs = [(c,) for c in left]
         else:
-            rng = random.Random(" ".join(board))
-            self.runs = [tuple(rng.sample(left, 2)) for _ in range(FLOP_RUNOUTS)]
+            # 990여 가지를 다 세면 너무 느려서 남은 카드 수만큼만 센다. 무작위로 뽑으면 어떤 랭크가 많이 나와
+            # 아웃츠가 부풀 수 있으므로(J 것샷이 2배로 맞는 등), 카드마다 턴과 리버에 정확히 한 번씩 나오게 짝짓는다
+            self.runs = [(c, left[(i + RIVER_SHIFT) % len(left)]) for i, c in enumerate(left)]
         self.sets = [set(r) for r in self.runs]
         self.memo = [dict() for _ in self.runs]
 
