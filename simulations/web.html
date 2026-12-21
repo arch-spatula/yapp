@@ -11,27 +11,29 @@
   header { display: flex; justify-content: space-between; align-items: baseline; }
   header h1 { font-size: 18px; margin: 0; }
   header .blinds { color: var(--muted); }
+  /* 테이블: 스팟 문제(/quiz)·레인지 표(/ranges)와 같은 모양. 딜러가 위 가운데, 나는 아래 가운데, 자리는 시계 방향 */
   .stage { position: relative; min-height: 420px; }
-  .table { position: absolute; inset: 12% 10%; background: radial-gradient(ellipse at center, #2a8a5a, var(--felt) 70%); border: 14px solid var(--rail); border-radius: 50%; box-shadow: inset 0 0 40px #0008, 0 10px 30px #0006; }
-  .center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; }
-  .board { display: flex; gap: 6px; justify-content: center; min-height: 64px; }
-  .pot { margin-top: 8px; font-weight: 600; color: var(--accent); }
-  .seat { position: absolute; transform: translate(-50%, -50%); width: 160px; text-align: center; transition: opacity .2s; }
-  .seat .box { background: var(--panel); border: 2px solid #33404d; border-radius: 10px; padding: 6px 8px; }
-  .seat.actor .box { border-color: var(--accent); box-shadow: 0 0 14px #f2c14e88; }
-  .seat.me .box { border-color: #6fb3ff; }
+  .felt { position: absolute; inset: 34px 70px; border-radius: 999px; background: radial-gradient(ellipse at center, #2a8a5a, #1f6b45 70%); border: 12px solid #5a3a22; }
+  .dealer { position: absolute; left: 50%; top: 0; transform: translateX(-50%); font-size: 12px; color: var(--muted); background: #10151a; border: 1px solid #33404d; border-radius: 8px; padding: 2px 10px; }
+  .center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; white-space: nowrap; }
+  .board { display: flex; gap: 4px; justify-content: center; min-height: 30px; }
+  .pot { font-size: 13px; color: #e8f5ec; margin-top: 5px; }
+  .hand { font-size: 13px; color: #e8f5ec; margin-top: 5px; }
+  .seat { position: absolute; transform: translate(-50%, -50%); width: 126px; text-align: center; background: var(--panel); border: 2px solid #33404d;
+          border-radius: 9px; padding: 3px 4px; font-size: 12px; line-height: 1.3; transition: opacity .2s; }
+  .seat b { display: block; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .seat .stack { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .seat .held { display: block; color: #111; background: var(--accent); border-radius: 5px; padding: 0 3px; font-weight: 700; white-space: nowrap; }
+  .seat .shown { display: flex; gap: 2px; justify-content: center; margin-top: 2px; }
   .seat.folded { opacity: .4; }
-  .seat .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .seat .pos { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 6px; background: #33404d; color: var(--muted); margin-left: 4px; }
-  .seat .pos.btn { background: #fff; color: #111; }
-  .seat .stack { color: var(--muted); font-variant-numeric: tabular-nums; }
-  .seat .cards { display: flex; gap: 4px; justify-content: center; margin-bottom: 4px; min-height: 52px; }
-  .bet { position: absolute; transform: translate(-50%, -50%); background: #0007; border-radius: 12px; padding: 2px 10px; font-variant-numeric: tabular-nums; color: var(--accent); white-space: nowrap; }
-  .card { width: 40px; height: 56px; border-radius: 6px; background: #fdfdfd; color: #111; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: 700; line-height: 1; box-shadow: 0 2px 4px #0006; }
-  .card.small { width: 34px; height: 48px; font-size: 14px; }
-  .card .suit { font-size: 20px; }
-  .card.red { color: #d22; }
-  .card.back { background: repeating-linear-gradient(45deg, #2c5aa0 0 6px, #234a85 6px 12px); border: 2px solid #fff; }
+  .seat.actor { border-color: var(--accent); box-shadow: 0 0 10px #f2c14e88; }
+  .chip { position: absolute; transform: translate(-50%, -50%); font-size: 12px; font-weight: 700; color: #111; background: #f5f0e1; border-radius: 9px; padding: 0 7px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .chip.allin { background: #c0392b; color: #fff; }
+  .button-d { position: absolute; transform: translate(-50%, -50%); width: 20px; height: 20px; border-radius: 50%; background: #fff; color: #111; font-size: 12px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+  .card { display: inline-flex; align-items: center; justify-content: center; height: 30px; min-width: 30px; padding: 0 5px; border-radius: 4px;
+          background: #f4f1ea; color: #111; font-weight: 700; font-size: 17px; line-height: 1; }
+  .card.small { height: 22px; min-width: 22px; padding: 0 3px; font-size: 13px; }
+  .card.red { color: #c0392b; }
   .controls { background: var(--panel); border-radius: 12px; padding: 12px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; align-content: flex-start; min-height: 64px; }
   .controls .text { flex-basis: 100%; color: var(--muted); }
   button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer; background: #33404d; color: var(--text); }
@@ -48,10 +50,10 @@
   aside h2 { font-size: 14px; color: var(--muted); margin: 0 0 8px; }
   aside ol { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.7; }
   .key { font-size: 11px; color: var(--muted); margin-left: 4px; }
-  .seat:not(.me) .box { cursor: pointer; }
-  .seat .label { margin-top: 3px; font-size: 12px; color: #111; background: #9fd4ff; border-radius: 6px; padding: 1px 6px; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .seat:not(.me) { cursor: pointer; }
+  .seat .label { margin-top: 2px; font-size: 11px; color: #111; background: #9fd4ff; border-radius: 5px; padding: 0 5px; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .seat .label.empty { background: none; color: var(--muted); }
-  .seat.editing .box { border-color: #9fd4ff; }
+  .seat.editing { border-color: #9fd4ff; }
   .editor { background: #10151a; border: 1px solid #2a333d; border-radius: 10px; padding: 12px; margin-bottom: 16px; }
   .editor h3 { margin: 0 0 8px; font-size: 14px; }
   .editor .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -76,7 +78,8 @@
 <body>
 <main>
   <header><h1 id="title">연결 중…</h1><span class="blinds" id="blinds"></span></header>
-  <div class="stage" id="stage"><div class="table"><div class="center"><div class="board" id="board"></div><div class="pot" id="pot"></div></div></div></div>
+  <div class="stage" id="stage"><div class="felt"></div><div class="dealer">딜러</div>
+    <div class="center"><div class="board" id="board"></div><div class="pot" id="pot"></div><div class="hand" id="hand"></div></div></div>
   <div class="controls" id="controls"></div>
 </main>
 <aside><p class="hint"><a href="/ranges" target="_blank">레인지 표 ↗</a></p><div id="editor"></div><p class="hint">좌석을 누르면 관찰한 성향을 라벨로 붙일 수 있습니다.</p><h2>이번 판 진행</h2><ol id="log"></ol></aside>
@@ -91,20 +94,25 @@ const JOIN = " + ";
 const splitLabel = text => text.split("+").map(part => part.trim()).filter(Boolean);
 
 function card(code, small) {
-  const el = document.createElement("div");
+  // 스팟 문제·레인지 표와 같은 카드(숫자 + 무늬 한 줄)
+  const el = document.createElement("span");
   el.className = "card" + (small ? " small" : "");
-  if (!code) { el.classList.add("back"); return el; }
   const [rank, suit] = code;
   if (suit === "h" || suit === "d") el.classList.add("red");
-  el.innerHTML = `<span>${rank === "T" ? "10" : rank}</span><span class="suit">${SUITS[suit]}</span>`;
+  el.textContent = rank + SUITS[suit];
   return el;
 }
 
-function seatPoint(i, n, me, rx, ry) {
-  // 나를 아래 가운데(90°)에 두고 시계 방향으로 배치한다.
-  const angle = Math.PI / 2 + ((i - me + n) % n) * 2 * Math.PI / n;
-  return [50 + rx * Math.cos(angle), 50 + ry * Math.sin(angle)];
+function seatPoint(i, n, me, r) {
+  // 스팟 문제·레인지 표처럼 딜러(위 가운데)를 한 칸으로 치고 n + 1칸에 시계 방향으로 놓는다. 나는 아래 가운데 칸.
+  // seats는 판마다 포지션 순서지만 나를 기준으로 놓으므로 화면에서 각 플레이어 자리는 그대로고 D 버튼만 돈다
+  const bottom = Math.round((n + 1) / 2);
+  const slot = 1 + ((i - me + bottom - 1) % n + n) % n;
+  const angle = -Math.PI / 2 + slot * 2 * Math.PI / (n + 1);
+  return [50 + r * 44 * Math.cos(angle), 50 + r * 41 * Math.sin(angle)];
 }
+
+const bbOf = text => { const m = /\/([\d,]+)/.exec(text || ""); return m ? +m[1].replace(/,/g, "") : 0; };  // "200/400 · BB 앤티 400" → 400
 
 function render() {
   document.getElementById("title").textContent = view.title || "";
@@ -114,7 +122,8 @@ function render() {
   document.querySelector("main").style.alignContent = done ? "start" : "";
   document.getElementById("blinds").textContent = view.blinds ? "블라인드 " + view.blinds : "";
   const stage = document.getElementById("stage");
-  stage.querySelectorAll(".seat, .bet").forEach(el => el.remove());
+  stage.querySelectorAll(".seat, .chip, .button-d").forEach(el => el.remove());
+  const bb = bbOf(view.blinds);
   const board = document.getElementById("board");
   board.replaceChildren(...(view.board || []).map(c => card(c)));
   const pot = document.getElementById("pot");
@@ -123,34 +132,45 @@ function render() {
 
   const seats = view.seats || [];
   const me = seats.findIndex(s => s.me);
+  const mine = me >= 0 ? seats[me].cards : null;
+  const hand = document.getElementById("hand");
+  hand.replaceChildren(...(mine ? ["내 핸드 ", ...mine.map(c => card(c))] : []));
+  const place = (el, [x, y]) => { el.style.left = x + "%"; el.style.top = y + "%"; stage.append(el); };
   seats.forEach((s, i) => {
-    const [x, y] = seatPoint(i, seats.length, me, 44, 42);
     const el = document.createElement("div");
     el.className = "seat" + (s.actor ? " actor" : "") + (s.me ? " me" : "") + (s.folded ? " folded" : "") + (s.name === editing ? " editing" : "");
-    el.style.left = x + "%"; el.style.top = y + "%";
-    const cards = document.createElement("div");
-    cards.className = "cards";
-    if (!s.folded || s.cards) (s.cards || [null, null]).forEach(c => cards.append(card(c, true)));
-    const box = document.createElement("div");
-    box.className = "box";
-    const btn = s.position.startsWith("BTN") ? " btn" : "";
-    box.innerHTML = `<div class="name">${s.name}<span class="pos${btn}">${s.position}</span></div><div class="stack">${s.stack.toLocaleString()}</div>`;
-    if (!s.me) {
+    const name = document.createElement("b");
+    name.textContent = `${s.name} · ${s.position}`;
+    const stack = document.createElement("span");
+    stack.className = "stack";
+    stack.textContent = s.stack.toLocaleString() + (bb ? ` · ${+(s.stack / bb).toFixed(1)}BB` : "");
+    el.append(name, stack);
+    if (s.me) {
+      el.append(Object.assign(document.createElement("span"), { className: "held", textContent: "나" }));
+    } else {
+      if (s.cards) {  // 쇼다운에서 보인 카드
+        const shown = document.createElement("div");
+        shown.className = "shown";
+        s.cards.forEach(c => shown.append(card(c, true)));
+        el.append(shown);
+      }
       const label = (view.labels || {})[s.name];
       const tag = document.createElement("div");
       tag.className = "label" + (label ? "" : " empty");
       tag.textContent = label || "+ 라벨";
-      box.append(tag);
-      box.onclick = () => { editing = s.name; draft = label || ""; showRare = false; render(); };
+      el.append(tag);
+      el.onclick = () => { editing = s.name; draft = label || ""; showRare = false; render(); };
     }
-    el.append(cards, box);
-    stage.append(el);
+    place(el, seatPoint(i, seats.length, me, 1));
     if (s.bet) {
-      const [bx, by] = seatPoint(i, seats.length, me, 27, 23);
-      const bet = document.createElement("div");
-      bet.className = "bet"; bet.style.left = bx + "%"; bet.style.top = by + "%";
-      bet.textContent = s.bet.toLocaleString();
-      stage.append(bet);
+      const chip = document.createElement("span");
+      chip.className = "chip" + (s.stack === 0 ? " allin" : "");
+      chip.textContent = (s.stack === 0 ? "올인 " : "") + s.bet.toLocaleString();
+      place(chip, seatPoint(i, seats.length, me, 0.55));
+    }
+    if (s.position.startsWith("BTN")) {
+      const [bx, by] = seatPoint(i, seats.length, me, 0.72);
+      place(Object.assign(document.createElement("span"), { className: "button-d", textContent: "D" }), [bx - 6, by]);
     }
   });
 
