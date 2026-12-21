@@ -16,14 +16,14 @@ def scripted(*first, then="c"):
 
 class PositionTest(unittest.TestCase):
     def test_positions(self):
-        self.assertEqual([position(i, 6) for i in range(6)], ["SB", "BB", "UTG", "HJ", "CO", "BTN"])
+        self.assertEqual([position(i, 6) for i in range(6)], ["SB", "BB", "UTG/LJ", "HJ", "CO", "BTN"])
         self.assertEqual([position(i, 2) for i in range(2)], ["BB", "BTN/SB"])
         self.assertEqual([position(i, 10) for i in range(10)],
                          ["SB", "BB", "UTG", "UTG+1", "UTG+2", "UTG+3", "LJ", "HJ", "CO", "BTN"])
         self.assertEqual([position(i, 11) for i in range(11)],
                          ["SB", "BB", "UTG", "UTG+1", "UTG+2", "UTG+3", "UTG+4", "LJ", "HJ", "CO", "BTN"])
         # 데드 스몰 블라인드: 0번이 BB, 빈 SB 자리를 센 6인 테이블과 같은 이름
-        self.assertEqual([position(i, 5, dead_sb=True) for i in range(5)], ["BB", "UTG", "HJ", "CO", "BTN"])
+        self.assertEqual([position(i, 5, dead_sb=True) for i in range(5)], ["BB", "UTG/LJ", "HJ", "CO", "BTN"])
 
 
 class HumanPlayerTest(unittest.TestCase):
