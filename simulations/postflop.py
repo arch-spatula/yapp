@@ -377,6 +377,7 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
         results[to] = pick(mine_c, hands, passive, to, respond(to, bet_range))
     if not sizes:  # 벳·레이즈를 할 수 없으면(상대가 모두 올인) 수동만
         strategy = {h: (0.0, 1.0 if (passive[h] > 0 or not facing) else 0.0) for h in hands}
+        combos = {h: sum(1 for x, _, _ in mine_c if x == h) for h in hands}  # pick() 안의 combos와 같은 셈(여기서는 직접 센다)
         results[None] = {"strategy": strategy, "bluff": set(), "ev": {h: (None, round(passive[h], 2)) for h in hands},
                          "total": sum(combos[h] * max(passive[h], 0) for h in hands) / max(sum(combos.values()), 1)}
     for r in results.values():  # 레인지 유형 판정에 쓰는 핸드 강도(지금 상대 레인지들에 대한 에퀴티)

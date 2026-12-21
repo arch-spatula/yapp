@@ -7,6 +7,10 @@
 채점: 빈도가 가장 높은 액션이 정답, 빈도가 MIXED 이상인 다른 액션은 허용, 나머지는 오답이다.
 설명 보기(체크박스)는 이 스팟·핸드에 대해 참인 것과 거짓인 것을 섞어 몇 개만 낸다.
 결과는 사용자가 저장을 누를 때만 records/quiz/<시각>.json에 남긴다(개인 기록이라 git에 올리지 않는다).
+
+핸드 이어 풀기: 내 자리에 플레이하는 핸드를 주고, 프리플랍부터 리버까지 내 결정마다 문제를 낸다. 진행은 내가 고른
+액션(사이즈 포함)대로 이어 가고, 상대는 모델 빈도대로 행동한다. 상태(덱·줄·보드·내 핸드)는 페이지가 들고 있다가
+결정마다 다시 보낸다.
 """
 
 import json
@@ -21,9 +25,12 @@ from simulations.range_table import range_view
 
 QUIZ = Path("records") / "quiz"
 SIZES = [6, 9]
-STARTS = [30, 50, 100]
+STARTS = [30, 50, 100]  # 평균 스택(BB)
+SPREAD = (0.3, 2.0)  # 자리마다 평균 스택에 곱하는 배율의 범위(숏·커버 스택이 섞이게)
+MIN_STACK = 5
 POSTFLOP_SHARE = 0.5  # 포스트플랍 문제의 비율
 STOP = {False: 0.2, True: 0.5}  # 결정마다 여기서 문제를 낼 확률(프리플랍, 포스트플랍). 프리플랍은 낮춰 UTG만 나오지 않게 한다
+FOLLOW_TRIES = 6  # 핸드 이어 풀기: 내 액션에 모두 폴드해 프리플랍에서 끝나면 상대 응답을 이만큼 다시 굴려 누군가 따라오게 한다(연습용)
 FOLD_WEIGHT = 0.15  # 내 핸드를 뽑을 때 늘 폴드하는 핸드의 가중치(플레이하는 핸드는 1)
 MIXED = 0.05  # 이 빈도 이상이면 허용
 SET_MINE = 0.05  # 셋 마이닝: 콜 금액이 유효 스택의 이 비율 미만일 때만 보기로 낸다(셋이 맞으면 크게 받을 스택이 남아 있을 때)
@@ -33,7 +40,8 @@ TEXTURES = ["레인보우", "투톤 (플러시 드로우)", "모노톤", "페어
 
 
 def query(base: dict, line: list, board: list, post: list, hold: tuple | None = None) -> str:
-    items = list(base.items()) + [("line", ",".join(line))]
+    items = [(k, v) for k, v in base.items() if k != "stacks"] + [("stack", f"{n}:{v}") for n, v in base.get("stacks", {}).items()]
+    items.append(("line", ",".join(line)))
     if board:
         items.append(("board", ",".join(board)))
     if post:
@@ -71,10 +79,17 @@ def act(rng: random.Random, data: dict, hand: str) -> str:
     return "f"
 
 
-def walk(rng: random.Random) -> dict | None:
-    """무작위 스팟 하나. 문제를 낼 자리에 닿지 못하면(모두 폴드 등) None."""
+def make_base(rng: random.Random) -> dict:
+    """인원·평균 스택과 자리별 스택(평균에 SPREAD 배율을 곱해 흩뿌린다)."""
     base = {"size": rng.choice(SIZES), "start": rng.choice(STARTS)}
-    postflop = rng.random() < POSTFLOP_SHARE
+    names = [s["name"] for s in range_view(query(base, [], [], []))["seats"]]
+    base["stacks"] = {n: max(MIN_STACK, round(base["start"] * rng.uniform(*SPREAD))) for n in names}
+    return base
+
+
+def walk(rng: random.Random, postflop: bool) -> dict | None:
+    """무작위 스팟 하나. 문제를 낼 자리에 닿지 못하면(모두 폴드 등) None."""
+    base = make_base(rng)
     deck = DECK[:]
     rng.shuffle(deck)
     line, board, post = [], [], []
@@ -93,13 +108,17 @@ def walk(rng: random.Random) -> dict | None:
     return None
 
 
-def hero_spot(rng, base, line, board, post, data) -> dict:
-    """data의 차례인 자리에 내 핸드를 주고 문제·정답·보기를 만든다."""
+def hero_spot(rng, base, line, board, post, data, combo: str | None = None, fold_weight: float = FOLD_WEIGHT) -> dict | None:
+    """data의 차례인 자리에 내 핸드(없으면 그 자리 레인지에서 뽑는다)를 주고 문제·정답·보기를 만든다."""
     actor = data["actor"]
-    weights = {h: w * (1.0 if (f := data["strategy"].get(h)) and (f["raise"] or f["call"]) else FOLD_WEIGHT)
-               for h, w in own_range(data).items()}
-    hand = draw(rng, weights)
-    combo = "".join(rng.choice(combos_of(hand, set(board))))
+    if combo is None:
+        # 플레이 빈도(레이즈+콜)에 비례해 뽑고, 늘 폴드하는 핸드는 fold_weight만큼(핸드 이어 풀기는 0: 플레이하는 핸드만)
+        weights = {h: w * max(f["raise"] + f["call"] if (f := data["strategy"].get(h)) else 0.0, fold_weight)
+                   for h, w in own_range(data).items()}
+        hand = draw(rng, weights)
+        if hand is None:
+            return None
+        combo = "".join(rng.choice(combos_of(hand, set(board))))
     final = range_view(query(base, line, board, post, (actor, combo)))
     cls = combo_class(combo)
     return {"query": query(base, line, board, post, (actor, combo)), "hero": actor, "combo": combo, "class": cls,
@@ -110,12 +129,16 @@ def view_of(data: dict) -> dict:
     """문제 화면에 보일 것(정답은 빼고)."""
     return {
         "size": len(data["seats"]), "start": data["start"], "pot": data["pot"], "street": data.get("street") or "프리플랍",
-        "effective": data.get("effective"), "depth_label": data.get("depth_label"), "spot": data["spot"],
+        "effective": data.get("effective"), "depth_label": data.get("depth_label"), "spot": data.get("spot") or data.get("end", ""),  # 핸드가 끝난 노드엔 spot 대신 end(끝난 사유)
         "seats": [{k: s[k] for k in ("name", "seat", "stack", "bet", "folded", "allin", "button")} for s in data["seats"]],
         # 액션 트리(레인지 표처럼 칩으로 그린다): 자리·표시·토큰(폴드·레이즈 색), 포스트플랍은 스트리트도
         "history": [{k: h[k] for k in ("seat", "label", "token")} for h in data["history"]],
         "post_history": [{k: h[k] for k in ("seat", "label", "token", "street")} for h in data.get("post_history", [])],
     }
+
+
+def kind_of(token: str) -> str:
+    return "fold" if token == "f" else "passive" if token in ("c", "x") else "aggr"
 
 
 def answer_of(rng: random.Random, data: dict, cls: str, combo: str, board: list, open_data: dict) -> dict:
@@ -125,20 +148,23 @@ def answer_of(rng: random.Random, data: dict, cls: str, combo: str, board: list,
     freq = {"aggr": f["raise"], "passive": f["call"], "fold": max(0.0, 1 - f["raise"] - f["call"])}
     if "f" not in tokens:  # 체크할 수 있으면 폴드는 없다
         freq["passive"] += freq.pop("fold")
-    aggr = data["raise_label"] or "레이즈"
-    choices = ([{"key": "fold", "label": "폴드"}] if "fold" in freq else []) + [
-        {"key": "passive", "label": data["call_label"].split(" (")[0]},
-        {"key": "aggr", "label": ("벳·레이즈" if data.get("street") else "레이즈") if "올인" not in aggr else "올인"}]
+    choices = [{"token": o["token"], "key": kind_of(o["token"]), "label": o["label"]} for o in data["options"]]
     best = max(freq, key=freq.get)
     shown = pick_statements(rng, statements(data, cls, combo, board, best, f))
     sizes = data.get("bet_sizes") or []
     # 추천 크기: 포스트플랍은 평균 EV가 가장 큰 크기(★, 벳하는 핸드가 있을 때), 프리플랍은 모델의 레이즈 크기
     recommended = next((z["label"] for z in sizes if z["best"]), None) if data.get("street") else data["raise_label"]
+    if data.get("street"):
+        size_token = next((z["token"] for z in sizes if z["best"]), None)
+    else:
+        size_token = "a" if "올인" in (data["raise_label"] or "") or "r" not in tokens else "r"
     ev = data.get("post_ev", {}).get(cls) if data.get("street") else data.get("ev", {}).get(cls)
     return {
         "choices": choices,
         "statements": [{"group": g, "text": t, "truth": ok} for g, t, ok in shown],
         "answer": {"freq": {k: round(v, 2) for k, v in freq.items()}, "best": best, "size": recommended,
+                   "size_token": size_token, "size_ev": {z["token"]: z["ev"] for z in sizes},  # 사이즈별 평균 EV(포스트플랍)
+                   "effective": data.get("effective"),
                    "shape": data.get("shape", ""), "raise_pct": data.get("raise_pct"), "call_pct": data.get("call_pct"),
                    "ev": ev, "notes": data.get("notes", []),
                    # 해설의 레인지 표: 이 자리가 지금 들고 있을 핸드마다 [공격, 수동 빈도, 블러프인가] (13×13 순서는 grid)
@@ -239,11 +265,77 @@ def statements(data: dict, cls: str, combo: str, board: list, best: str, f: dict
 
 def make_spot(seed: int | None = None) -> dict:
     rng = random.Random(seed)
+    postflop = rng.random() < POSTFLOP_SHARE  # 한 번 정하면 다시 뽑아도 그대로(플랍 전에 끝나 다시 뽑을 때 프리플랍으로 기울지 않게)
     for _ in range(30):
-        spot = walk(rng)
+        spot = walk(rng, postflop)
         if spot:
             return spot
     raise RuntimeError("스팟을 만들지 못했습니다")
+
+
+def new_hand(seed: int | None = None) -> dict:
+    """핸드 이어 풀기의 첫 결정. 내 자리를 정하고 앞사람들을 진행한 뒤, 내 차례에 플레이하는 핸드를 준다."""
+    rng = random.Random(seed)
+    for _ in range(30):
+        base = make_base(rng)
+        deck = DECK[:]
+        rng.shuffle(deck)
+        seats = range_view(query(base, [], [], []))["seats"]
+        state = {"base": base, "deck": deck, "line": [], "board": [], "post": [], "hero": rng.choice(seats)["name"], "combo": None}
+        step = advance(rng, state)
+        if step and not step.get("end"):
+            return step
+    raise RuntimeError("핸드를 만들지 못했습니다")
+
+
+def hand_act(state: dict, token: str, seed: int | None = None) -> dict:
+    """내 액션 token을 넣고 다음 내 결정(또는 핸드 끝)까지 진행한다."""
+    state = copy_state(state)
+    (state["post"] if state["board"] else state["line"]).append(token)
+    if token == "f":
+        return finish(state, note="내가 폴드해 핸드에서 빠졌습니다")
+    rng = random.Random(seed)
+    for _ in range(FOLLOW_TRIES):
+        step = advance(rng, copy_state(state))
+        if not (step.get("end") and not step["board"]):  # 플랍을 보거나 다음 내 결정이 있으면 그대로
+            return step
+    return step
+
+
+def copy_state(state: dict) -> dict:
+    return dict(state, line=list(state["line"]), board=list(state["board"]), post=list(state["post"]), deck=list(state["deck"]))
+
+
+def advance(rng: random.Random, state: dict) -> dict | None:
+    """상대는 모델 빈도로 행동시키고 보드를 깔며 내 차례까지 간다. 내 핸드를 주기 전에 끝나면 None."""
+    base, line, board, post, deck = state["base"], state["line"], state["board"], state["post"], state["deck"]
+    for _ in range(80):
+        data = range_view(query(base, line, board, post))
+        if data["actor"] is None:
+            if sum(not x["folded"] for x in data["seats"]) >= 2 and len(board) < 5:  # 다음 스트리트(올인이면 리버까지 런아웃)
+                board += [deck.pop() for _ in range(3 if not board else 1)]
+                continue
+            return finish(state, data) if state["combo"] else None
+        if data["actor"] == state["hero"]:
+            first = state["combo"] is None
+            spot = hero_spot(rng, base, line, board, post, data, state["combo"], fold_weight=0.0)  # 처음엔 플레이하는 핸드만
+            if spot is None:
+                return None
+            if first:
+                state["combo"] = spot["combo"]
+                state["deck"] = deck = [c for c in deck if c not in (spot["combo"][:2], spot["combo"][2:])]  # 보드에 내 카드가 안 나오게
+            return dict(spot, state=state)
+        token = act(rng, data, draw(rng, own_range(data)))
+        (post if data.get("street") else line).append(token)
+    return None
+
+
+def finish(state: dict, data: dict | None = None, note: str = "") -> dict:
+    """핸드 끝 화면(테이블·트리). note가 있으면 끝난 사유로 보인다."""
+    data = data or range_view(query(state["base"], state["line"], state["board"], state["post"]))
+    view = view_of(data)
+    return {"end": True, "state": state, "hero": state["hero"], "combo": state["combo"], "board": state["board"],
+            "class": combo_class(state["combo"]), **view, "spot": note or view["spot"]}
 
 
 def save(record: dict, folder: Path | None = None) -> str:

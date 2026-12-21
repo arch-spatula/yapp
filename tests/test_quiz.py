@@ -43,10 +43,14 @@ class QuizTest(unittest.TestCase):
             self.assertEqual(groups, sorted(groups, key=quiz.GROUPS.index))  # 묶음 순서대로 보인다
 
     def test_check_reason_for_a_draw(self):
-        spot = quiz.make_spot(5)  # 플랍 BB 7♠6♠, 보드 3♠3♣4♥: 드로우로 체크
-        self.assertEqual((spot["combo"], spot["answer"]["best"], spot["answer"]["category"]), ("7s6s", "passive", "드로우"))
-        truth = {s["text"]: s["truth"] for s in spot["statements"]}
-        self.assertTrue(truth.get("프리 카드를 보는 체크(드로우)", True))
+        # 플랍 BB 7♠6♠, 보드 3♠3♣4♥에서 체크: 드로우라 프리 카드를 보는 체크가 참, 포기 체크는 거짓
+        board = ["3s", "3c", "4h"]
+        data = quiz.range_view("size=6&start=50&line=f,f,r,f,f,c&board=" + ",".join(board))
+        self.assertEqual(data["actor"], "BB")
+        tags = {text: ok for _, text, ok in quiz.statements(data, "76s", "7s6s", board, "passive", {"raise": 0.0, "call": 1.0})}
+        self.assertTrue(tags["프리 카드를 보는 체크(드로우)"])
+        self.assertFalse(tags["포기 체크(맞은 게 없음)"])
+        self.assertTrue(tags["내 핸드: 드로우"])
 
     def test_set_mining_only_when_the_call_is_cheap(self):
         def truth(line, start, cls="55", combo="5h5d"):
@@ -64,6 +68,28 @@ class QuizTest(unittest.TestCase):
         self.assertFalse(tags["플레이어빌리티(수딧 핸드로 콜)"])
         self.assertTrue(tags["인 포지션이라 콜(에퀴티 실현)"])
         self.assertTrue(tags["셋 마이닝(유효 스택 5% 미만으로 페어 콜)"] is False)  # 50BB에서 2BB = 4%: 보기엔 나오지만 페어가 아니라 거짓
+
+    def test_hand_mode_plays_to_the_end(self):
+        step = quiz.new_hand(1)  # SB K♦Q♥ … 플랍까지 간다
+        self.assertFalse(step.get("end"))
+        self.assertLess(step["answer"]["freq"].get("fold", 0), 1)  # 첫 결정은 플레이하는 핸드
+        combo, streets = step["combo"], []
+        while not step.get("end"):
+            streets.append(step["street"])
+            self.assertEqual(step["combo"], combo)  # 핸드 내내 같은 내 카드
+            self.assertFalse({combo[:2], combo[2:]} & set(step["board"]))
+            tokens = {c["token"] for c in step["choices"]}
+            self.assertIn(step["answer"]["size_token"] or "r", tokens | {"r"})
+            best = next(c["token"] for c in step["choices"] if c["key"] == step["answer"]["best"])
+            step = quiz.hand_act(step["state"], best, 1)
+        self.assertIn("플랍", streets)
+        self.assertTrue(step["spot"])
+
+    def test_hand_mode_fold_ends_the_hand(self):
+        step = quiz.new_hand(1)
+        end = quiz.hand_act(step["state"], "f")
+        self.assertTrue(end["end"])
+        self.assertIn("폴드", end["spot"])
 
     def test_save_writes_record(self):
         with tempfile.TemporaryDirectory() as tmp:

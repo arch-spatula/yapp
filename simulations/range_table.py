@@ -216,6 +216,11 @@ def raise_size(t: Table, actor: Seat, depth: str) -> float:
         else:
             to = t.to_call * (four if method == "custom" else 2.2 if ip else 2.5)
     to = max(to, t.to_call + t.last_raise)
+    if t.raisers and t.raisers[-1] != actor.name:
+        # 레이저가 숏이면 이 레이즈가 그 스택의 큰 몫을 쓰게 한다: 레이저를 올인시키는 크기로(15BB 오프너에게는 3벳 15)
+        cover = t.total[t.raisers[-1]]
+        if cover > t.to_call and to >= JAM_SHARE * cover:
+            to = max(cover, t.to_call + t.last_raise)
     return t.total[actor.name] if to >= JAM_SHARE * t.total[actor.name] else round(to, 1)
 
 
@@ -848,8 +853,17 @@ def range_view(query: str) -> dict:
         seats.append(Seat(name, range_key(index, size), index, stacks.get(name, begin), reads.get(name, UNKNOWN)))
 
     def effective(t: Table, actor: Seat) -> float:
-        """판을 시작할 때(앤티 전) 내 스택과, 폴드하지 않은 상대 중 가장 큰 스택 가운데 작은 쪽."""
-        others = [s.stack for s in seats if s is not actor and s.name not in t.folded]
+        """판을 시작할 때(앤티 전) 내 스택과 상대 스택 가운데 작은 쪽.
+
+        레이즈를 받을 때는 팟에 들어온 상대(폴드하지 않은 레이저·콜러) 가운데 가장 큰 스택과 비교한다.
+        15BB 오프너를 50BB가 받으면 유효 스택은 15다(뒤에 남은 깊은 스택은 비교하지 않는다).
+        아직 레이즈가 없으면(오픈·림프) 폴드하지 않은 모든 상대 가운데 가장 큰 스택과 비교한다.
+        """
+        if t.raisers and t.raisers[-1] != actor.name:
+            involved = set(t.raisers) | set(t.callers or [])
+            others = [s.stack for s in seats if s is not actor and s.name not in t.folded and s.name in involved]
+        else:
+            others = [s.stack for s in seats if s is not actor and s.name not in t.folded]
         return min(actor.stack, max(others, default=actor.stack))
 
     def depth_of(t: Table, actor: Seat) -> str:
@@ -976,6 +990,7 @@ def game_list(brand: dict) -> list[dict]:
 def postflop_width(seat: Seat, depth: str) -> float:
     """포스트플랍에서 계속하는 폭의 읽음 배율: 프리플랍 디펜스(BB가 CO 오픈을 받을 때) 폭으로 가늠한다(가정)."""
     sub = vs_open_key("CO", "BB")
+    depth = "short" if depth == PUSH else depth  # 푸시폴드 구간엔 디펜스 표 배율이 없어 가장 얕은 표 구간으로 본다
     return clamp(ratio(seat.read, [("vs_open.raise", sub), ("vs_open.call", sub)], depth))
 
 

@@ -58,13 +58,16 @@
   .grid div.hero { outline: 3px solid var(--accent); outline-offset: -1px; }
   .legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  h1 button { font-size: 12px; vertical-align: middle; }
+  table.summary { border-collapse: collapse; font-size: 13px; margin: 6px 0; }
+  table.summary td, table.summary th { padding: 3px 10px 3px 0; text-align: left; }
   .result p { margin: 4px 0; font-size: 13px; line-height: 1.5; }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <h1>스팟 문제</h1>
+    <h1>스팟 문제 <button id="mode-spot">스팟 하나</button> <button id="mode-hand">핸드 이어 풀기</button></h1>
     <span class="muted" id="score"></span>
     <a href="/ranges">레인지 표</a>
   </header>
@@ -78,9 +81,10 @@
   <div class="panel result" id="result" hidden></div>
 </main>
 <script>
-// 무작위 스팟을 받아 액션 하나와 설명(체크박스)을 고르게 하고, 제출하면 모델 빈도로 채점한다.
+// 무작위 스팟을 받아 액션 하나(벳·레이즈는 사이즈까지)와 설명(체크박스)을 고르게 하고, 제출하면 모델 빈도로 채점한다.
 // 저장은 사용자가 누를 때만 한다(미스클릭이면 '다시 풀기'로 같은 문제를 다시 푼다).
-let spot = null, choice = null, picked = new Set(), graded = null;
+// 핸드 이어 풀기: 플레이하는 핸드로 프리플랍부터 리버까지 내 결정마다 풀고, '계속'을 누르면 고른 액션대로 진행한다.
+let mode = "spot", spot = null, choice = null, picked = new Set(), graded = null, log = [], handSaved = false;
 const score = { right: 0, total: 0 };
 const SUIT = { s: "♠", h: "♥", d: "♦", c: "♣" };
 const GRADE = { good: "정답", ok: "허용(빈도를 섞는 액션)", bad: "오답" };
@@ -94,24 +98,60 @@ function card(c) { return el("span", { className: "card" + ("hd".includes(c[1]) 
 function cards(list) { return el("span", { className: "cards" }, ...list.map(card)); }
 const pct = x => `${Math.round(100 * x)}%`;
 
-async function next() {
+function loading(text) {
   spot = null; choice = null; picked = new Set(); graded = null;
-  document.getElementById("info").textContent = "문제를 만드는 중… (포스트플랍은 몇 초 걸립니다)";
-  document.getElementById("line").replaceChildren();
+  document.getElementById("info").textContent = text;
   document.getElementById("options").replaceChildren();
   document.getElementById("ask").replaceChildren();
   document.getElementById("result").hidden = true;
-  spot = await (await fetch("/quiz/spot.json")).json();
+}
+
+async function next() {
+  ["spot", "hand"].forEach(m => document.getElementById(`mode-${m}`).className = mode === m ? "on" : "");
+  document.getElementById("line").replaceChildren();
+  loading(mode === "hand" ? "새 핸드를 만드는 중…" : "문제를 만드는 중… (포스트플랍은 몇 초 걸립니다)");
+  log = []; handSaved = false;
+  spot = await (await fetch(mode === "hand" ? "/quiz/hand.json" : "/quiz/spot.json")).json();
+  render();
+}
+
+async function proceed() {
+  // 핸드 이어 풀기: 이 결정을 기록하고, 고른 액션대로 다음 내 결정(또는 핸드 끝)까지 진행한다
+  const c = chosen();
+  log.push({ street: spot.street, spot: spot.spot, combo: spot.combo, board: spot.board, query: spot.query, choice: c.label, grade: graded,
+             best: spot.answer.best, freq: spot.answer.freq, size: spot.answer.size, picked: [...picked].map(i => spot.statements[i].text) });
+  const body = JSON.stringify({ state: spot.state, token: c.token });
+  loading(`${c.label} → 진행하는 중… (포스트플랍은 결정마다 몇 초 걸립니다)`);
+  spot = await (await fetch("/quiz/hand/act", { method: "POST", headers: { "Content-Type": "application/json" }, body })).json();
   render();
 }
 
 function render() {
   const s = spot;
-  document.getElementById("info").textContent = `${s.size}인 · 시작 ${s.start}BB · ` + (s.spot.startsWith(s.street) ? s.spot : `${s.street} · ${s.spot}`)
-    + (s.depth_label ? ` · ${s.depth_label}` : "") + ` · 내 자리 ${s.hero}`;
+  document.getElementById("info").textContent = `${s.size}인 · 평균 ${s.start}BB · `
+    + (s.end ? `핸드 끝 · ${s.spot}` : (s.spot.startsWith(s.street) ? s.spot : `${s.street} · ${s.spot}`) + (s.depth_label ? ` · ${s.depth_label}` : ""))
+    + ` · 내 자리 ${s.hero}` + (mode === "hand" ? " · (연습용: 프리플랍에서 모두 폴드하면 상대 응답을 다시 굴려 누군가 따라오게 합니다)" : "");
   renderTable();
   renderLine();
-  renderAsk();
+  if (s.end) renderEnd(); else renderAsk();
+}
+
+function chosen() { return spot.choices.find(c => c.token === choice); }
+
+function renderEnd() {
+  // 핸드 요약: 결정마다 고른 액션·채점·모델이 가장 많이 고르는 액션
+  const word = { fold: "폴드", passive: "체크·콜", aggr: "벳·레이즈" };
+  const rows = log.map(d => el("tr", {}, el("td", {}, d.street), el("td", {}, d.choice),
+    el("td", { className: d.grade.action }, GRADE[d.grade.action] + (d.grade.size === false ? " · 사이즈 다름" : "")),
+    el("td", { className: "muted" }, `모델: ${word[d.best]} ${pct(d.freq[d.best])}` + (d.best === "aggr" && d.size ? ` (${d.size})` : "")),
+    el("td", { className: "muted" }, `설명 ${d.grade.right}/${d.grade.statements.length}`)));
+  document.getElementById("options").replaceChildren(el("span", { className: "muted" }, "핸드가 끝났습니다"));
+  document.getElementById("ask").replaceChildren(
+    el("div", { className: "group" }, `핸드 요약 · ${spot.hero} `, cards([spot.combo.slice(0, 2), spot.combo.slice(2)])),
+    el("table", { className: "summary" }, el("tr", {}, ...["스트리트", "고른 액션", "채점", "모델", "설명"].map(t => el("th", { className: "muted" }, t))), ...rows),
+    el("div", { className: "row" },
+      el("button", { disabled: handSaved || !log.length, onclick: saveHand }, handSaved ? "저장됨" : "핸드 저장"),
+      el("button", { onclick: next }, "새 핸드")));
 }
 
 function renderTable() {
@@ -144,15 +184,15 @@ function renderLine() {
   document.getElementById("line").replaceChildren(el("span", { className: "street-mark" }, "프리플랍"),
     ...(spot.history.length ? spot.history.flatMap(step) : [el("span", { className: "muted" }, " (처음)")]),
     ...post.flatMap((h, i) => [...(i === 0 || post[i - 1].street !== h.street ? [el("span", { className: "street-mark" }, h.street)] : []), ...step(h)]),
-    ...(spot.board.length && (!post.length || post[post.length - 1].street !== spot.street) ? [el("span", { className: "street-mark" }, spot.street)] : []),
-    el("span", { className: "arrow" }, "›"), el("span", { className: "step", style: "outline: 2px solid var(--accent)" }, `${spot.hero} ?`));
+    ...(!spot.end && spot.board.length && (!post.length || post[post.length - 1].street !== spot.street) ? [el("span", { className: "street-mark" }, spot.street)] : []),
+    ...(spot.end ? [] : [el("span", { className: "arrow" }, "›"), el("span", { className: "step", style: "outline: 2px solid var(--accent)" }, `${spot.hero} ?`)]));
 }
 
 function renderAsk() {
   const done = !!graded;
   document.getElementById("options").replaceChildren(el("span", { className: "muted" }, `${spot.hero}:`),
-    ...spot.choices.map(c => el("button", { className: c.key + (choice === c.key ? " on" : ""), disabled: done,
-                                            onclick: () => { choice = c.key; renderAsk(); } }, c.label)));
+    ...spot.choices.map(c => el("button", { className: c.key + (choice === c.token ? " on" : ""), disabled: done,
+                                            onclick: () => { choice = c.token; renderAsk(); } }, c.label)));
   const statements = spot.statements.flatMap((x, i) => {
     const box = el("input", { type: "checkbox", checked: picked.has(i), disabled: done,
                               onchange: () => { box.checked ? picked.add(i) : picked.delete(i); } });
@@ -167,26 +207,35 @@ function renderAsk() {
       el("button", { disabled: done || !choice, onclick: submit }, "제출"),
       el("button", { disabled: !done, onclick: () => { score.total--; if (graded.action === "good") score.right--; graded = null; choice = null; picked = new Set();
                                                         document.getElementById("result").hidden = true; showScore(); renderAsk(); } }, "다시 풀기 (미스클릭)"),
-      el("button", { disabled: !done || graded.saved, onclick: save }, graded && graded.saved ? "저장됨" : "저장"),  // 한 번만 저장
-      el("button", { onclick: next }, "다음 문제")));
+      ...(mode === "hand"
+        ? [el("button", { disabled: !done, onclick: proceed }, "계속 →"), el("button", { onclick: next }, "새 핸드")]
+        : [el("button", { disabled: !done || graded.saved, onclick: save }, graded && graded.saved ? "저장됨" : "저장"),  // 한 번만 저장
+           el("button", { onclick: next }, "다음 문제")])));
 }
 
 function submit() {
-  const a = spot.answer, f = a.freq[choice] || 0, top = a.freq[a.best];
+  const a = spot.answer, c = chosen(), f = a.freq[c.key] || 0, top = a.freq[a.best];
   const action = f === top ? "good" : f >= 0.05 ? "ok" : "bad";
   const statements = spot.statements.map((x, i) => picked.has(i) === x.truth);
-  graded = { action, statements, right: statements.filter(Boolean).length };
+  // 사이즈: 벳·레이즈를 골랐으면 추천 사이즈와 같은지(채점 등급과는 따로 보인다)
+  const size = c.key === "aggr" && a.size_token ? c.token === a.size_token : null;
+  graded = { action, size, statements, right: statements.filter(Boolean).length };
   score.total++; if (action === "good") score.right++;
   showScore(); renderAsk(); renderResult();
 }
 
 function renderResult() {
-  const a = spot.answer, label = k => spot.choices.find(c => c.key === k).label;
-  const freqs = spot.choices.map(c => `${c.label} ${pct(a.freq[c.key] || 0)}`).join(" · ");
+  const a = spot.answer, word = { fold: "폴드", passive: spot.choices.find(c => c.key === "passive").label, aggr: spot.board.length ? "벳·레이즈" : "레이즈" };
+  const freqs = Object.keys(a.freq).map(k => `${word[k]} ${pct(a.freq[k])}`).join(" · ");
+  const c = chosen(), ev = a.size_ev || {};
+  const sizeText = graded.size === null ? null : graded.size ? `사이즈: ${c.label} — 추천 사이즈입니다`
+    : `사이즈: ${c.label} — 추천은 ${a.size}` + (ev[c.token] != null && ev[a.size_token] != null ? ` (평균 EV ${ev[c.token]} vs ${ev[a.size_token]}BB)` : "");
   const box = document.getElementById("result");
   box.hidden = false;
   box.replaceChildren(
-    el("p", {}, el("b", { className: graded.action }, GRADE[graded.action]), ` — 고른 액션: ${label(choice)} · 모델 빈도: ${freqs}`),
+    el("p", {}, el("b", { className: graded.action }, GRADE[graded.action]), ` — 고른 액션: ${c.label} · 모델 빈도: ${freqs}`),
+    ...(sizeText ? [el("p", { className: graded.size ? "good" : "ok" }, sizeText)] : []),
+    el("p", {}, stackText()),
     el("p", {}, `설명 ${graded.right} / ${spot.statements.length}개 맞힘`),
     ...(a.size ? [el("p", {}, `추천 크기: ${a.size}`)] : []),
     ...(a.shape ? [el("p", {}, `레인지 모양: ${a.shape}` + (a.raise_pct != null ? ` (공격 ${a.raise_pct}% · 수동 ${a.call_pct}%)` : ""))] : []),
@@ -195,6 +244,14 @@ function renderResult() {
     ...(a.notes.length ? [el("p", { className: "muted" }, a.notes.join(" · "))] : []),
     ...chart(),
     el("p", { className: "muted" }, "모델(가정이 들어간 계산) 기준입니다. 솔버 결과가 아닙니다."));
+}
+
+function stackText() {
+  // 유효 스택과, 팟에 남은 상대마다 누가 누구를 커버하는지(판을 시작할 때 스택 기준)
+  const me = spot.seats.find(x => x.name === spot.hero);
+  const others = spot.seats.filter(x => x.name !== spot.hero && !x.folded)
+    .map(x => `${x.name} ${+x.stack.toFixed(1)}` + (x.stack > me.stack ? " (상대가 커버)" : x.stack < me.stack ? " (내가 커버)" : " (같음)"));
+  return (spot.answer.effective ? `유효 스택 ${+spot.answer.effective.toFixed(1)}BB · ` : "") + `내 스택 ${+me.stack.toFixed(1)}BB · ` + others.join(", ");
 }
 
 function chart() {
@@ -218,7 +275,7 @@ function chart() {
 
 async function save() {
   const body = { query: spot.query, hero: spot.hero, combo: spot.combo, board: spot.board, street: spot.street, spot: spot.spot,
-                 choice, picked: [...picked].map(i => spot.statements[i].text), statements: spot.statements,
+                 choice: chosen().label, picked: [...picked].map(i => spot.statements[i].text), statements: spot.statements,
                  answer: spot.answer, grade: graded };
   const r = await (await fetch("/quiz/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
   graded.saved = true;
@@ -226,7 +283,17 @@ async function save() {
   document.getElementById("result").append(el("p", { className: "good" }, `저장했습니다 (records/quiz/${r.saved})`));
 }
 
+async function saveHand() {
+  const body = { mode: "hand", hero: spot.hero, combo: spot.combo, board: spot.board, base: spot.state.base, end: spot.spot, decisions: log };
+  const r = await (await fetch("/quiz/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
+  handSaved = true;
+  renderEnd();
+  document.getElementById("ask").append(el("p", { className: "good" }, `저장했습니다 (records/quiz/${r.saved})`));
+}
+
 function showScore() { document.getElementById("score").textContent = `정답 ${score.right} / ${score.total}`; }
+document.getElementById("mode-spot").onclick = () => { mode = "spot"; next(); };
+document.getElementById("mode-hand").onclick = () => { mode = "hand"; next(); };
 showScore();
 next();
 </script>

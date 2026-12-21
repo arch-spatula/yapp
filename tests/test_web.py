@@ -104,6 +104,27 @@ def weight(query, part="raise"):
 
 
 class RangeViewTest(unittest.TestCase):
+    def test_short_opener_sets_the_effective_stack(self):
+        # 50BB BTN이 15BB CO 오픈을 받으면 유효 스택은 15(뒤의 50BB 블라인드가 아니라 팟에 들어온 상대 기준),
+        # 3벳은 CO를 올인시키는 크기(15)다. 오픈할 때는 지금처럼 남은 모든 상대 기준
+        deep = range_view("size=6&start=50&line=f,f,r")
+        short = range_view("size=6&start=50&line=f,f,r&stack=CO:15")
+        self.assertEqual((deep["effective"], deep["raise_label"]), (50, "3벳 6"))
+        self.assertEqual((short["effective"], short["raise_label"]), (15, "3벳 15"))
+        self.assertEqual(range_view("size=6&start=50&line=f,f&stack=CO:15")["effective"], 15)  # CO 자신의 오픈: 내 스택이 작다
+        self.assertEqual(range_view("size=6&start=50&line=f&stack=CO:15")["effective"], 50)  # HJ 오픈: 남은 상대 중 가장 큰 50
+
+    def test_postflop_with_a_push_fold_stack(self):
+        # 9BB BB가 HJ 오픈을 콜한 플랍: 유효 스택이 푸시폴드 구간인 자리가 있어도 계산된다(예전엔 KeyError: 'push')
+        data = range_view("size=6&start=50&stack=BB:9&line=f,r,f,f,f,c&board=Kh,7d,2c")
+        self.assertEqual(data["street"], "플랍")
+        self.assertIsNotNone(data["actor"])
+
+    def test_facing_postflop_allin(self):
+        # 상대가 올인해 벳·레이즈를 할 수 없는 자리(예전엔 NameError: combos)
+        data = range_view("size=6&start=30&line=f,f,r,f,f,c&board=Kh,7d,2c&post=x,a")
+        self.assertEqual((data["actor"], [o["token"] for o in data["options"]], data["bet_sizes"]), ("BB", ["f", "c"], []))
+
     def test_defaults(self):
         data = range_view("")
         self.assertEqual((data["size"], data["start"], data["ante"], data["actor"], data["spot"], data["line"]),
