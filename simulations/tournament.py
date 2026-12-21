@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from pokerkit import HandHistory
 
-from bots.styles import StyleBot, random_style
+from bots.styles import StyleBot, random_style, style_of
 from simulations.hand import CHIP_UNIT, play_hand, record_path
 from simulations.human import HumanPlayer
 
@@ -40,6 +40,8 @@ def load_structure(path) -> dict:
     amounts += [structure[k]["chips"] for k in ("reentry", "addon") if k in structure]
     if any(n % CHIP_UNIT for n in amounts):
         raise ValueError(f"{path}: 칩 금액은 {CHIP_UNIT} 단위여야 합니다")
+    for spec in structure.get("opponents", []):  # 상대 구성 표기가 틀리면 게임을 시작하기 전에 알린다
+        style_of(spec)
     return structure
 
 
@@ -230,13 +232,24 @@ def run_tournament(structure: dict, bots: dict, rng: random.Random, record: list
     return Result(places, entries, addons, total)
 
 
-def make_bots(count: int, rng: random.Random) -> dict:
+def make_bots(count: int, rng: random.Random, opponents: list[str] | None = None) -> dict:
     """성향을 필드 빈도대로 무작위로 뽑는다(random_style). 모든 성향이 매번 나오지는 않는다.
+
+    opponents(구조 파일의 상대 구성, 예: ["FISH+DRAW_CHASER", "NIT"])가 있으면 그 성향들을 섞어 앉힌다.
+    인원이 목록보다 많으면 목록을 되풀이하고, 적으면 그중 일부만 앉는다.
 
     이름은 동물 이모지와 이름('🦊여우' 등)을 무작위로 붙이고 성향은 드러내지 않는다.
     성향은 플레이어가 관찰해서 붙인다. 실제 성향은 bot.style로 알 수 있다.
     """
-    styles = [random_style(rng) for _ in range(count)]
+    if opponents:
+        specs = []
+        while len(specs) < count:  # 한 바퀴씩 섞어 잇는다: 인원이 목록 길이 이하면 성향이 겹치지 않는다
+            lap = list(opponents)
+            rng.shuffle(lap)
+            specs += lap
+        styles = [style_of(spec) for spec in specs[:count]]
+    else:
+        styles = [random_style(rng) for _ in range(count)]
     names = rng.sample(ANIMALS, count)
     return {name: StyleBot(style, rng) for name, style in zip(names, styles)}
 
@@ -252,7 +265,7 @@ if __name__ == "__main__":
     structure = load_structure(args.structure)
     rng = random.Random(args.seed)
     players = args.players or structure["seats"]
-    bots = make_bots(players - 1 if args.human else players, rng)
+    bots = make_bots(players - 1 if args.human else players, rng, structure.get("opponents"))
     if args.human:
         bots[args.human] = HumanPlayer(args.human)
     hands = []

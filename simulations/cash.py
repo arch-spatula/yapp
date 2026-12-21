@@ -56,7 +56,7 @@ if __name__ == "__main__":
 
     structure = load_structure(args.structure)
     rng = random.Random(args.seed)
-    bots = make_bots(structure["seats"] - 1 if args.human else structure["seats"], rng)
+    bots = make_bots(structure["seats"] - 1 if args.human else structure["seats"], rng, structure.get("opponents"))
     if args.human:
         bots[args.human] = HumanPlayer(args.human)
     histories = []

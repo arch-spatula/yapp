@@ -215,7 +215,7 @@ if __name__ == "__main__":
     hub = Hub()
     cash = structure["format"] == "cash"
     players = structure["seats"] if cash else (args.players or structure["seats"])
-    bots = make_bots(players - 1, rng)
+    bots = make_bots(players - 1, rng, structure.get("opponents"))
     bots[args.name] = WebPlayer(args.name, hub, structure["name"])
 
     hands = []

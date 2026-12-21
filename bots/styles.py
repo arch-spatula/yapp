@@ -269,6 +269,19 @@ def random_style(rng: random.Random) -> Style:
     return combine(base, *chosen)
 
 
+def style_of(spec: str) -> Style:
+    """'FISH+DRAW_CHASER'처럼 기본 성향 이름과 습관 이름을 +로 이은 표기를 성향으로 바꾼다(게임별 상대 구성에 쓴다)."""
+    base, *rest = [part.strip() for part in spec.split("+")]
+    bases = {s.name: s for s in BASE_STYLES}
+    traits = {t.name: t for t in TRAITS}
+    if base not in bases or any(name not in traits for name in rest):
+        raise ValueError(f"모르는 성향: {spec}")
+    chosen = [traits[name] for name in rest]
+    if any(bases[base] not in t.fits for t in chosen):
+        raise ValueError(f"어울리지 않는 습관: {spec}")
+    return combine(bases[base], *chosen)
+
+
 # 레인지 키 → 어느 배율을 쓰는지, 성향의 extra_range를 더하는지
 RANGE_SCALES = {
     "open": ("open_scale", True), "limpers.raise": ("open_scale", True), "limp.call": ("limp_scale", True),
