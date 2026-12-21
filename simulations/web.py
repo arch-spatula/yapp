@@ -150,8 +150,6 @@ def serve(hub: Hub, port: int) -> ThreadingHTTPServer:
                 self._send(QUIZ_PAGE.read_bytes(), "text/html; charset=utf-8")
             elif url.path == "/quiz/spot.json":  # 무작위 스팟 문제 하나(정답 포함, 페이지가 답한 뒤에 보인다)
                 self._json(quiz.make_spot())
-            elif url.path == "/quiz/hand.json":  # 핸드 이어 풀기: 새 핸드의 첫 결정
-                self._json(quiz.new_hand())
             elif url.path == "/reviews.json":  # 저장한 핸드 리뷰 목록
                 self._json(reviews.listing())
             elif url.path == "/review.json":  # 리뷰 하나(없으면 null)
@@ -166,7 +164,7 @@ def serve(hub: Hub, port: int) -> ThreadingHTTPServer:
 
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            if self.path == "/quiz/hand/act":  # 핸드 이어 풀기: 내 액션을 넣고 다음 결정(또는 핸드 끝)까지
+            if self.path == "/quiz/hand/act":  # 이어 풀기: 내 액션을 넣고 다음 결정(또는 핸드 끝)까지
                 return self._json(quiz.hand_act(data["state"], data["token"]))
             if self.path == "/quiz/save":  # 푼 문제를 저장(사용자가 저장을 누를 때만)
                 return self._json({"saved": quiz.save(data)})

@@ -69,27 +69,44 @@ class QuizTest(unittest.TestCase):
         self.assertTrue(tags["인 포지션이라 콜(에퀴티 실현)"])
         self.assertTrue(tags["셋 마이닝(유효 스택 5% 미만으로 페어 콜)"] is False)  # 50BB에서 2BB = 4%: 보기엔 나오지만 페어가 아니라 거짓
 
-    def test_hand_mode_plays_to_the_end(self):
-        step = quiz.new_hand(1)  # SB K♦Q♥ … 플랍까지 간다
-        self.assertFalse(step.get("end"))
-        self.assertLess(step["answer"]["freq"].get("fold", 0), 1)  # 첫 결정은 플레이하는 핸드
-        combo, streets = step["combo"], []
+    def test_continue_a_spot_to_the_end(self):
+        step = quiz.make_spot(4)  # 문제를 푼 뒤 고른 액션대로 이어 풀 수 있다
+        combo, n = step["combo"], 0
+        self.assertEqual(step["state"]["combo"], combo)
+        self.assertFalse({combo[:2], combo[2:]} & set(step["state"]["deck"]))  # 남은 덱에 내 카드가 없다
         while not step.get("end"):
-            streets.append(step["street"])
             self.assertEqual(step["combo"], combo)  # 핸드 내내 같은 내 카드
             self.assertFalse({combo[:2], combo[2:]} & set(step["board"]))
-            tokens = {c["token"] for c in step["choices"]}
-            self.assertIn(step["answer"]["size_token"] or "r", tokens | {"r"})
-            best = next(c["token"] for c in step["choices"] if c["key"] == step["answer"]["best"])
-            step = quiz.hand_act(step["state"], best, 1)
-        self.assertIn("플랍", streets)
+            if step["answer"]["size_token"]:
+                self.assertIn(step["answer"]["size_token"], {c["token"] for c in step["choices"]} | {"r"})
+            passive = next(c["token"] for c in step["choices"] if c["key"] == "passive")  # 체크·콜로 끝까지 간다
+            step, n = quiz.hand_act(step["state"], passive, 1), n + 1
+        self.assertGreater(n, 0)
         self.assertTrue(step["spot"])
+        self.assertEqual(step["context"], quiz.make_spot(4)["context"])
 
-    def test_hand_mode_fold_ends_the_hand(self):
-        step = quiz.new_hand(1)
-        end = quiz.hand_act(step["state"], "f")
+    def test_fold_ends_the_hand(self):
+        end = quiz.hand_act(quiz.make_spot(4)["state"], "f")
         self.assertTrue(end["end"])
         self.assertIn("폴드", end["spot"])
+
+    def test_tournament_phases(self):
+        import random
+        rng = random.Random(0)
+        self.assertEqual(round(sum(quiz.mtt_payouts(60))), 60)  # 상금 총액 = 엔트리(바이인)
+        for _ in range(5):
+            for paid, entries in ((2, 25), (9, 60)):
+                self.assertEqual(quiz.players_left(rng, "stone", entries, paid), paid + 1)
+                self.assertIn(quiz.players_left(rng, "hard", entries, paid) - paid, (2, 3))
+                near = quiz.players_left(rng, "near", entries, paid) - paid
+                self.assertTrue(4 <= near <= max(4, -(-paid // 5)))
+                self.assertGreater(quiz.players_left(rng, "closed", entries, paid), paid + max(4, -(-paid // 5)))
+                self.assertLessEqual(quiz.players_left(rng, "money", entries, paid), paid)
+        base = quiz.make_base(random.Random(3))
+        info = base["info"]
+        others = base["field"].split(",") if base.get("field") else []
+        self.assertEqual(len(base["stacks"]) + len(others), info["left"])  # 이 테이블 + 다른 테이블 = 남은 인원
+        self.assertEqual(info["paid"], len(info["payouts"]))
 
     def test_save_writes_record(self):
         with tempfile.TemporaryDirectory() as tmp:

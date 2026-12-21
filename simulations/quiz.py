@@ -8,12 +8,12 @@
 설명 보기(체크박스)는 이 스팟·핸드에 대해 참인 것과 거짓인 것을 섞어 몇 개만 낸다.
 결과는 사용자가 저장을 누를 때만 records/quiz/<시각>.json에 남긴다(개인 기록이라 git에 올리지 않는다).
 
-핸드 이어 풀기: 내 자리에 플레이하는 핸드를 주고, 프리플랍부터 리버까지 내 결정마다 문제를 낸다. 진행은 내가 고른
-액션(사이즈 포함)대로 이어 가고, 상대는 모델 빈도대로 행동한다. 상태(덱·줄·보드·내 핸드)는 페이지가 들고 있다가
-결정마다 다시 보낸다.
+이어 풀기: 문제를 푼 뒤 그 핸드를 내가 고른 액션(사이즈 포함)대로 이어 가며 리버까지 내 결정마다 문제를 낸다.
+상대는 모델 빈도대로 행동한다. 상태(덱·줄·보드·내 핸드)는 페이지가 들고 있다가 결정마다 다시 보낸다.
 """
 
 import json
+import math
 import random
 from datetime import datetime
 from pathlib import Path
@@ -21,16 +21,32 @@ from urllib.parse import urlencode
 
 from bots.ranges import ORDER, combos
 from simulations.board import CATEGORIES, DECK, category, combo_class, combos_of, texture
-from simulations.range_table import range_view
+from simulations.icm import payouts as game_payouts
+from simulations.range_table import BRANDS, range_view
 
 QUIZ = Path("records") / "quiz"
 SIZES = [6, 9]
 STARTS = [30, 50, 100]  # 평균 스택(BB)
 SPREAD = (0.3, 2.0)  # 자리마다 평균 스택에 곱하는 배율의 범위(숏·커버 스택이 섞이게)
 MIN_STACK = 5
+# 토너먼트 구간: 키 → (이름, 평균 스택 범위(BB), ICM 비중). 레지마감 전은 리엔트리할 수 있어 칩 EV와 섞는다(비중이 낮다)
+PHASES = {
+    "early": ("게임 초기", (80, 120), 0.25),
+    "mid": ("게임 중반", (40, 70), 0.35),
+    "late_reg": ("레지마감 직전", (25, 45), 0.6),
+    "closed": ("레지마감 구간", (20, 40), 1.0),
+    "near": ("버블 근처", (15, 35), 1.0),
+    "hard": ("하드 버블", (12, 30), 1.0),
+    "stone": ("스톤 버블", (12, 30), 1.0),
+    "money": ("머니인 이후 머니점프", (15, 40), 1.0),
+}
+STORE_GAMES = ["daily", "double_daily", "daily_satellite"]  # 하이롤러 새틀라이트는 상금 순서가 이상해(1등 2 < 2등 6) 뺀다
+MTT_ENTRIES = (40, 90)
+MTT_PAID = 0.15  # 일반 MTT: 상위 15%에게 지급
+MIN_CASH = 1.5  # 일반 MTT 최소 상금(바이인 배수). 나머지 상금은 1/등수 비율로 나눈다
 POSTFLOP_SHARE = 0.5  # 포스트플랍 문제의 비율
 STOP = {False: 0.2, True: 0.5}  # 결정마다 여기서 문제를 낼 확률(프리플랍, 포스트플랍). 프리플랍은 낮춰 UTG만 나오지 않게 한다
-FOLLOW_TRIES = 6  # 핸드 이어 풀기: 내 액션에 모두 폴드해 프리플랍에서 끝나면 상대 응답을 이만큼 다시 굴려 누군가 따라오게 한다(연습용)
+FOLLOW_TRIES = 6  # 이어 풀기: 내 액션에 모두 폴드해 프리플랍에서 끝나면 상대 응답을 이만큼 다시 굴려 누군가 따라오게 한다(연습용)
 FOLD_WEIGHT = 0.15  # 내 핸드를 뽑을 때 늘 폴드하는 핸드의 가중치(플레이하는 핸드는 1)
 MIXED = 0.05  # 이 빈도 이상이면 허용
 SET_MINE = 0.05  # 셋 마이닝: 콜 금액이 유효 스택의 이 비율 미만일 때만 보기로 낸다(셋이 맞으면 크게 받을 스택이 남아 있을 때)
@@ -40,7 +56,8 @@ TEXTURES = ["레인보우", "투톤 (플러시 드로우)", "모노톤", "페어
 
 
 def query(base: dict, line: list, board: list, post: list, hold: tuple | None = None) -> str:
-    items = [(k, v) for k, v in base.items() if k != "stacks"] + [("stack", f"{n}:{v}") for n, v in base.get("stacks", {}).items()]
+    items = [(k, v) for k, v in base.items() if k not in ("stacks", "info")]
+    items += [("stack", f"{n}:{v}") for n, v in base.get("stacks", {}).items()]
     items.append(("line", ",".join(line)))
     if board:
         items.append(("board", ",".join(board)))
@@ -79,17 +96,63 @@ def act(rng: random.Random, data: dict, hand: str) -> str:
     return "f"
 
 
+def mtt_payouts(entries: int) -> list[float]:
+    """일반 MTT 상금(바이인 배수, 상금 총액 = 엔트리 수): 모두 MIN_CASH를 받고, 나머지를 1/등수 비율로 나눈다."""
+    paid = max(2, round(entries * MTT_PAID))
+    rest = entries - paid * MIN_CASH
+    weights = [1 / k for k in range(1, paid + 1)]
+    return [round(MIN_CASH + rest * w / sum(weights), 2) for w in weights]
+
+
+def structure(rng: random.Random) -> tuple[str, int, list[float]]:
+    """(이름, 엔트리 수, 등수별 상금): 헤즈업 매장 게임(2명 지급) 또는 일반 MTT."""
+    if rng.random() < 0.5:
+        key = rng.choice(STORE_GAMES)
+        game = BRANDS["headsup"]["games"][key]
+        least = min(r["entries"] for r in game["payouts"] if len(r["places"]) == 2)  # 2명 지급부터(1명이면 버블이 없다)
+        entries = rng.randint(least, least + 12)
+        return f"헤즈업 {game['name']}", entries, game_payouts(game, entries)
+    entries = rng.randint(*MTT_ENTRIES)
+    return "일반 MTT", entries, mtt_payouts(entries)
+
+
+def players_left(rng: random.Random, phase: str, entries: int, paid: int) -> int:
+    """구간에 맞는 남은 인원. 버블 근처는 지급 인원의 10~20%(적어도 4명) 남음, 하드 2~3명, 스톤 1명."""
+    near_hi = paid + max(4, math.ceil(paid * 0.2))
+    return {
+        "early": max(near_hi + 1, round(entries * rng.uniform(0.9, 1.0))),
+        "mid": max(near_hi + 1, round(entries * rng.uniform(0.6, 0.8))),
+        "late_reg": max(near_hi + 1, round(entries * rng.uniform(0.45, 0.6))),
+        "closed": rng.randint(near_hi + 1, max(near_hi + 1, round(entries * 0.45))),
+        "near": rng.randint(paid + max(4, math.ceil(paid * 0.1)), near_hi),
+        "hard": paid + rng.randint(2, 3),
+        "stone": paid + 1,
+        "money": rng.randint(2, paid),
+    }[phase]
+
+
 def make_base(rng: random.Random) -> dict:
-    """인원·평균 스택과 자리별 스택(평균에 SPREAD 배율을 곱해 흩뿌린다)."""
-    base = {"size": rng.choice(SIZES), "start": rng.choice(STARTS)}
+    """토너먼트 구간·상금 구조를 정하고, 남은 인원에 맞춰 이 테이블과 다른 테이블의 스택을 흩뿌린다."""
+    name, entries, pay = structure(rng)
+    phases = [k for k in PHASES if k != "money" or len(pay) > 2]  # 머니점프는 지급 단계가 여럿일 때(일반 MTT)
+    phase = rng.choice(phases)
+    label, (low, high), weight = PHASES[phase]
+    left = players_left(rng, phase, entries, len(pay))
+    avg = rng.randint(low, high)
+    stack = lambda: max(MIN_STACK, round(avg * rng.uniform(*SPREAD)))
+    base = {"size": min(rng.choice(SIZES), left), "start": avg, "payouts": ",".join(map(str, pay)), "icm_w": weight}
     names = [s["name"] for s in range_view(query(base, [], [], []))["seats"]]
-    base["stacks"] = {n: max(MIN_STACK, round(base["start"] * rng.uniform(*SPREAD))) for n in names}
+    base["stacks"] = {n: stack() for n in names}
+    others = [stack() for _ in range(left - len(names))]
+    if others:
+        base["field"] = ",".join(map(str, others))
+    base["info"] = {"phase": label, "structure": name, "entries": entries, "left": left, "paid": len(pay), "payouts": pay, "avg": avg,
+                    "to_money": max(0, left - len(pay)), "weight": weight}
     return base
 
 
-def walk(rng: random.Random, postflop: bool) -> dict | None:
-    """무작위 스팟 하나. 문제를 낼 자리에 닿지 못하면(모두 폴드 등) None."""
-    base = make_base(rng)
+def walk(rng: random.Random, postflop: bool, base: dict) -> dict | None:
+    """base(구간·스택)에서 무작위 스팟 하나. 문제를 낼 자리에 닿지 못하면(모두 폴드 등) None."""
     deck = DECK[:]
     rng.shuffle(deck)
     line, board, post = [], [], []
@@ -101,27 +164,33 @@ def walk(rng: random.Random, postflop: bool) -> dict | None:
             board += [deck.pop() for _ in range(3 if not board else 1)]  # 다음 스트리트 카드
             continue
         if postflop == bool(data.get("street")) and rng.random() < STOP[postflop]:
-            return hero_spot(rng, base, line, board, post, data)
-        hand = draw(rng, own_range(data))
-        token = act(rng, data, hand)
+            spot = hero_spot(rng, base, line, board, post, data)
+            hole = (spot["combo"][:2], spot["combo"][2:])
+            # 이어 풀기 상태: 남은 덱(보드에 내 카드가 안 나오게 뺀다)과 지금까지의 줄
+            return dict(spot, state={"base": base, "deck": [c for c in deck if c not in hole], "line": line, "board": board,
+                                     "post": post, "hero": spot["hero"], "combo": spot["combo"]})
+        token = act(rng, data, draw(rng, own_range(data)))
+        ends = sum(not x["folded"] for x in data["seats"]) == 2  # 이 폴드로 판이 끝난다
+        for _ in range(FOLLOW_TRIES if postflop and not data.get("street") and ends else 0):
+            if token != "f":  # 포스트플랍 문제를 만들 때는 프리플랍에서 판이 끝나지 않게 다시 굴린다(핸드 이어 풀기와 같은 연습용 보정)
+                break
+            token = act(rng, data, draw(rng, own_range(data)))
         (post if data.get("street") else line).append(token)
     return None
 
 
-def hero_spot(rng, base, line, board, post, data, combo: str | None = None, fold_weight: float = FOLD_WEIGHT) -> dict | None:
+def hero_spot(rng, base, line, board, post, data, combo: str | None = None) -> dict:
     """data의 차례인 자리에 내 핸드(없으면 그 자리 레인지에서 뽑는다)를 주고 문제·정답·보기를 만든다."""
     actor = data["actor"]
     if combo is None:
-        # 플레이 빈도(레이즈+콜)에 비례해 뽑고, 늘 폴드하는 핸드는 fold_weight만큼(핸드 이어 풀기는 0: 플레이하는 핸드만)
-        weights = {h: w * max(f["raise"] + f["call"] if (f := data["strategy"].get(h)) else 0.0, fold_weight)
+        # 플레이 빈도(레이즈+콜)에 비례해 뽑고, 늘 폴드하는 핸드는 FOLD_WEIGHT만큼
+        weights = {h: w * max(f["raise"] + f["call"] if (f := data["strategy"].get(h)) else 0.0, FOLD_WEIGHT)
                    for h, w in own_range(data).items()}
         hand = draw(rng, weights)
-        if hand is None:
-            return None
         combo = "".join(rng.choice(combos_of(hand, set(board))))
     final = range_view(query(base, line, board, post, (actor, combo)))
     cls = combo_class(combo)
-    return {"query": query(base, line, board, post, (actor, combo)), "hero": actor, "combo": combo, "class": cls,
+    return {"query": query(base, line, board, post, (actor, combo)), "hero": actor, "combo": combo, "class": cls, "context": base["info"],
             "board": board, **view_of(final), **answer_of(rng, final, cls, combo, board, data)}
 
 
@@ -266,26 +335,13 @@ def statements(data: dict, cls: str, combo: str, board: list, best: str, f: dict
 def make_spot(seed: int | None = None) -> dict:
     rng = random.Random(seed)
     postflop = rng.random() < POSTFLOP_SHARE  # 한 번 정하면 다시 뽑아도 그대로(플랍 전에 끝나 다시 뽑을 때 프리플랍으로 기울지 않게)
-    for _ in range(30):
-        spot = walk(rng, postflop)
+    for i in range(30):
+        if i % 10 == 0:  # 같은 구간·스택으로 몇 번 다시 진행한다(스택을 매번 새로 뿌리면 계산 캐시가 맞지 않아 느리다)
+            base = make_base(rng)
+        spot = walk(rng, postflop, base)
         if spot:
             return spot
     raise RuntimeError("스팟을 만들지 못했습니다")
-
-
-def new_hand(seed: int | None = None) -> dict:
-    """핸드 이어 풀기의 첫 결정. 내 자리를 정하고 앞사람들을 진행한 뒤, 내 차례에 플레이하는 핸드를 준다."""
-    rng = random.Random(seed)
-    for _ in range(30):
-        base = make_base(rng)
-        deck = DECK[:]
-        rng.shuffle(deck)
-        seats = range_view(query(base, [], [], []))["seats"]
-        state = {"base": base, "deck": deck, "line": [], "board": [], "post": [], "hero": rng.choice(seats)["name"], "combo": None}
-        step = advance(rng, state)
-        if step and not step.get("end"):
-            return step
-    raise RuntimeError("핸드를 만들지 못했습니다")
 
 
 def hand_act(state: dict, token: str, seed: int | None = None) -> dict:
@@ -306,8 +362,8 @@ def copy_state(state: dict) -> dict:
     return dict(state, line=list(state["line"]), board=list(state["board"]), post=list(state["post"]), deck=list(state["deck"]))
 
 
-def advance(rng: random.Random, state: dict) -> dict | None:
-    """상대는 모델 빈도로 행동시키고 보드를 깔며 내 차례까지 간다. 내 핸드를 주기 전에 끝나면 None."""
+def advance(rng: random.Random, state: dict) -> dict:
+    """상대는 모델 빈도로 행동시키고 보드를 깔며 내 다음 결정(또는 핸드 끝)까지 간다."""
     base, line, board, post, deck = state["base"], state["line"], state["board"], state["post"], state["deck"]
     for _ in range(80):
         data = range_view(query(base, line, board, post))
@@ -315,26 +371,19 @@ def advance(rng: random.Random, state: dict) -> dict | None:
             if sum(not x["folded"] for x in data["seats"]) >= 2 and len(board) < 5:  # 다음 스트리트(올인이면 리버까지 런아웃)
                 board += [deck.pop() for _ in range(3 if not board else 1)]
                 continue
-            return finish(state, data) if state["combo"] else None
+            return finish(state, data)
         if data["actor"] == state["hero"]:
-            first = state["combo"] is None
-            spot = hero_spot(rng, base, line, board, post, data, state["combo"], fold_weight=0.0)  # 처음엔 플레이하는 핸드만
-            if spot is None:
-                return None
-            if first:
-                state["combo"] = spot["combo"]
-                state["deck"] = deck = [c for c in deck if c not in (spot["combo"][:2], spot["combo"][2:])]  # 보드에 내 카드가 안 나오게
-            return dict(spot, state=state)
+            return dict(hero_spot(rng, base, line, board, post, data, state["combo"]), state=state)
         token = act(rng, data, draw(rng, own_range(data)))
         (post if data.get("street") else line).append(token)
-    return None
+    return finish(state)
 
 
 def finish(state: dict, data: dict | None = None, note: str = "") -> dict:
     """핸드 끝 화면(테이블·트리). note가 있으면 끝난 사유로 보인다."""
     data = data or range_view(query(state["base"], state["line"], state["board"], state["post"]))
     view = view_of(data)
-    return {"end": True, "state": state, "hero": state["hero"], "combo": state["combo"], "board": state["board"],
+    return {"end": True, "state": state, "hero": state["hero"], "combo": state["combo"], "board": state["board"], "context": state["base"]["info"],
             "class": combo_class(state["combo"]), **view, "spot": note or view["spot"]}
 
 

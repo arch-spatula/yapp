@@ -120,6 +120,25 @@ class RangeViewTest(unittest.TestCase):
         self.assertEqual(data["street"], "플랍")
         self.assertIsNotNone(data["actor"])
 
+    def test_bubble_icm_with_other_tables(self):
+        # 9인 20BB, BTN 올인을 BB가 받는다. 남은 19명(다른 테이블 10명) 중 18명 지급이면 콜이 크게 준다.
+        # ICM 비중 0(리엔트리)이면 칩 EV와 같고, 0.3이면 그 사이다
+        pay = ",".join(["4", "3", "3"] + ["2"] * 5 + ["1.5"] * 10)
+        base = f"size=9&start=20&line=f,f,f,f,f,f,a,f&payouts={pay}&field=" + ",".join(["20"] * 10)
+        chip = range_view("size=9&start=20&line=f,f,f,f,f,f,a,f")["call_pct"]
+        full, part, none = (range_view(base + f"&icm_w={w}") for w in (1, 0.3, 0))
+        self.assertEqual(full["icm"]["left"], 19)
+        self.assertLess(full["call_pct"], part["call_pct"])
+        self.assertLess(part["call_pct"], chip)
+        self.assertEqual(none["call_pct"], chip)
+
+    def test_sampled_icm_is_close_to_exact(self):
+        from simulations import icm
+        stacks, pay = [12, 30, 45, 8, 25, 60, 19, 33, 27], [30, 20, 12, 8]
+        exact, sampled = icm.exact(stacks, pay), icm.sampled(tuple(stacks), tuple(pay))
+        self.assertLess(max(abs(x - y) for x, y in zip(exact, sampled)), 0.06 * max(exact))
+        self.assertAlmostEqual(sum(sampled), sum(pay), places=6)
+
     def test_facing_postflop_allin(self):
         # 상대가 올인해 벳·레이즈를 할 수 없는 자리(예전엔 NameError: combos)
         data = range_view("size=6&start=30&line=f,f,r,f,f,c&board=Kh,7d,2c&post=x,a")

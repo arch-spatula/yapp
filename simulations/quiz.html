@@ -58,7 +58,12 @@
   .grid div.hero { outline: 3px solid var(--accent); outline-offset: -1px; }
   .legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
-  h1 button { font-size: 12px; vertical-align: middle; }
+  /* 정보 줄: 토너먼트(구간·게임·인원)와 테이블(인원·평균 스택·상황)을 배지 두 묶음으로 */
+  .badges { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-bottom: 4px; }
+  .badge { font-size: 12px; background: #26303a; border-radius: 6px; padding: 2px 8px; }
+  .badge.phase { background: var(--accent); color: #111; font-weight: 700; }
+  .badge.hot { background: #5c2620; color: #fff; font-weight: 600; }
+  .badge.dim { background: transparent; color: var(--muted); padding: 2px 2px; }
   table.summary { border-collapse: collapse; font-size: 13px; margin: 6px 0; }
   table.summary td, table.summary th { padding: 3px 10px 3px 0; text-align: left; }
   .result p { margin: 4px 0; font-size: 13px; line-height: 1.5; }
@@ -67,12 +72,12 @@
 <body>
 <main>
   <header>
-    <h1>스팟 문제 <button id="mode-spot">스팟 하나</button> <button id="mode-hand">핸드 이어 풀기</button></h1>
+    <h1>스팟 문제</h1>
     <span class="muted" id="score"></span>
     <a href="/ranges">레인지 표</a>
   </header>
   <div class="panel">
-    <div class="muted" id="info">문제를 만드는 중…</div>
+    <div id="info" class="muted">문제를 만드는 중…</div>
     <div class="table" id="table"><div class="felt"></div><div class="dealer">딜러</div></div>
     <div class="line" id="line"></div>
     <div class="options" id="options"></div>
@@ -83,8 +88,8 @@
 <script>
 // 무작위 스팟을 받아 액션 하나(벳·레이즈는 사이즈까지)와 설명(체크박스)을 고르게 하고, 제출하면 모델 빈도로 채점한다.
 // 저장은 사용자가 누를 때만 한다(미스클릭이면 '다시 풀기'로 같은 문제를 다시 푼다).
-// 핸드 이어 풀기: 플레이하는 핸드로 프리플랍부터 리버까지 내 결정마다 풀고, '계속'을 누르면 고른 액션대로 진행한다.
-let mode = "spot", spot = null, choice = null, picked = new Set(), graded = null, log = [], handSaved = false;
+// 이어 풀기: 제출한 뒤 '계속'을 누르면 고른 액션대로 그 핸드를 리버까지 이어 가며 내 결정마다 푼다.
+let spot = null, choice = null, picked = new Set(), graded = null, log = [], handSaved = false;
 const score = { right: 0, total: 0 };
 const SUIT = { s: "♠", h: "♥", d: "♦", c: "♣" };
 const GRADE = { good: "정답", ok: "허용(빈도를 섞는 액션)", bad: "오답" };
@@ -107,19 +112,23 @@ function loading(text) {
 }
 
 async function next() {
-  ["spot", "hand"].forEach(m => document.getElementById(`mode-${m}`).className = mode === m ? "on" : "");
   document.getElementById("line").replaceChildren();
-  loading(mode === "hand" ? "새 핸드를 만드는 중…" : "문제를 만드는 중… (포스트플랍은 몇 초 걸립니다)");
+  loading("문제를 만드는 중… (포스트플랍은 몇 초 걸립니다)");
   log = []; handSaved = false;
-  spot = await (await fetch(mode === "hand" ? "/quiz/hand.json" : "/quiz/spot.json")).json();
+  spot = await (await fetch("/quiz/spot.json")).json();
   render();
+}
+
+function record() {  // 지금 결정의 기록(핸드 요약·저장에 쓴다)
+  return { street: spot.street, spot: spot.spot, combo: spot.combo, board: spot.board, query: spot.query, choice: chosen().label, grade: graded,
+           best: spot.answer.best, freq: spot.answer.freq, size: spot.answer.size, picked: [...picked].map(i => spot.statements[i].text) };
 }
 
 async function proceed() {
   // 핸드 이어 풀기: 이 결정을 기록하고, 고른 액션대로 다음 내 결정(또는 핸드 끝)까지 진행한다
   const c = chosen();
-  log.push({ street: spot.street, spot: spot.spot, combo: spot.combo, board: spot.board, query: spot.query, choice: c.label, grade: graded,
-             best: spot.answer.best, freq: spot.answer.freq, size: spot.answer.size, picked: [...picked].map(i => spot.statements[i].text) });
+  log.push(record());
+  handSaved = false;  // 새로 푸는 결정이 생기므로 다시 저장할 수 있다
   const body = JSON.stringify({ state: spot.state, token: c.token });
   loading(`${c.label} → 진행하는 중… (포스트플랍은 결정마다 몇 초 걸립니다)`);
   spot = await (await fetch("/quiz/hand/act", { method: "POST", headers: { "Content-Type": "application/json" }, body })).json();
@@ -128,9 +137,15 @@ async function proceed() {
 
 function render() {
   const s = spot;
-  document.getElementById("info").textContent = `${s.size}인 · 평균 ${s.start}BB · `
-    + (s.end ? `핸드 끝 · ${s.spot}` : (s.spot.startsWith(s.street) ? s.spot : `${s.street} · ${s.spot}`) + (s.depth_label ? ` · ${s.depth_label}` : ""))
-    + ` · 내 자리 ${s.hero}` + (mode === "hand" ? " · (연습용: 프리플랍에서 모두 폴드하면 상대 응답을 다시 굴려 누군가 따라오게 합니다)" : "");
+  const c = s.context, badge = (text, cls = "") => el("span", { className: "badge " + cls }, text);
+  // 토너먼트: 구간(강조) · 게임 · 남은/지급 인원 · 머니까지(3명 이하면 강조)
+  const tournament = el("div", { className: "badges" }, badge(c.phase, "phase"), badge(c.structure),
+    badge(`남은 ${c.left}명 · ${c.paid}명 지급`), badge(c.to_money ? `머니까지 ${c.to_money}명` : "머니 인", c.to_money && c.to_money <= 3 ? "hot" : ""));
+  // 테이블: 인원 · 평균 스택 · 지금 상황(핸드가 끝났으면 끝난 사유)
+  const now = s.end ? `핸드 끝 · ${s.spot}` : (s.spot.startsWith(s.street) ? s.spot : `${s.street} · ${s.spot}`);
+  const table = el("div", { className: "badges" }, badge(`${s.size}인 테이블`), badge(`평균 스택 ${c.avg}BB`),
+    ...(s.depth_label && !s.end ? [badge(s.depth_label)] : []), badge(now, "dim"));
+  document.getElementById("info").replaceChildren(tournament, table);
   renderTable();
   renderLine();
   if (s.end) renderEnd(); else renderAsk();
@@ -151,7 +166,8 @@ function renderEnd() {
     el("table", { className: "summary" }, el("tr", {}, ...["스트리트", "고른 액션", "채점", "모델", "설명"].map(t => el("th", { className: "muted" }, t))), ...rows),
     el("div", { className: "row" },
       el("button", { disabled: handSaved || !log.length, onclick: saveHand }, handSaved ? "저장됨" : "핸드 저장"),
-      el("button", { onclick: next }, "새 핸드")));
+      el("button", { onclick: next }, "다음 문제")),
+    el("p", { className: "muted" }, "연습용: 이어 풀 때 프리플랍에서 모두 폴드하면 상대 응답을 다시 굴려 누군가 따라오게 합니다."));
 }
 
 function renderTable() {
@@ -207,10 +223,9 @@ function renderAsk() {
       el("button", { disabled: done || !choice, onclick: submit }, "제출"),
       el("button", { disabled: !done, onclick: () => { score.total--; if (graded.action === "good") score.right--; graded = null; choice = null; picked = new Set();
                                                         document.getElementById("result").hidden = true; showScore(); renderAsk(); } }, "다시 풀기 (미스클릭)"),
-      ...(mode === "hand"
-        ? [el("button", { disabled: !done, onclick: proceed }, "계속 →"), el("button", { onclick: next }, "새 핸드")]
-        : [el("button", { disabled: !done || graded.saved, onclick: save }, graded && graded.saved ? "저장됨" : "저장"),  // 한 번만 저장
-           el("button", { onclick: next }, "다음 문제")])));
+      el("button", { disabled: !done, onclick: proceed }, "계속 →"),  // 고른 액션대로 이 핸드를 이어 간다
+      el("button", { disabled: !done || handSaved, onclick: saveHand }, handSaved ? "저장됨" : "저장"),  // 지금까지 푼 결정을 핸드로 저장
+      el("button", { onclick: next }, "다음 문제")));
 }
 
 function submit() {
@@ -236,6 +251,7 @@ function renderResult() {
     el("p", {}, el("b", { className: graded.action }, GRADE[graded.action]), ` — 고른 액션: ${c.label} · 모델 빈도: ${freqs}`),
     ...(sizeText ? [el("p", { className: graded.size ? "good" : "ok" }, sizeText)] : []),
     el("p", {}, stackText()),
+    el("p", {}, tournamentText()),
     el("p", {}, `설명 ${graded.right} / ${spot.statements.length}개 맞힘`),
     ...(a.size ? [el("p", {}, `추천 크기: ${a.size}`)] : []),
     ...(a.shape ? [el("p", {}, `레인지 모양: ${a.shape}` + (a.raise_pct != null ? ` (공격 ${a.raise_pct}% · 수동 ${a.call_pct}%)` : ""))] : []),
@@ -244,6 +260,15 @@ function renderResult() {
     ...(a.notes.length ? [el("p", { className: "muted" }, a.notes.join(" · "))] : []),
     ...chart(),
     el("p", { className: "muted" }, "모델(가정이 들어간 계산) 기준입니다. 솔버 결과가 아닙니다."));
+}
+
+function tournamentText() {
+  // 구간·상금·ICM 비중(레지마감 전은 리엔트리할 수 있어 칩 EV와 섞는다)
+  const c = spot.context, pay = c.payouts.map(p => +p.toFixed(2));
+  const unit = c.structure.startsWith("헤즈업") ? "매" : "바이인";
+  return `토너먼트: ${c.structure} · 엔트리 ${c.entries} · ${c.phase} · 남은 ${c.left}명(다른 테이블 ${c.left - spot.size}명) · `
+    + `상금(${unit}) ${pay.join(" / ")} · ICM 비중 ${c.weight}` + (c.weight < 1 ? " (리엔트리 가능: 칩 EV와 섞음)" : "")
+    + " · ICM은 올인 결정(푸시·올인 콜)에만 반영됩니다";
 }
 
 function stackText() {
@@ -273,27 +298,17 @@ function chart() {
              swatch("var(--call)", word[1]), swatch("#232a33", "폴드"), el("span", {}, "흐린 칸: 이 줄에서 이미 빠진 핸드"))];
 }
 
-async function save() {
-  const body = { query: spot.query, hero: spot.hero, combo: spot.combo, board: spot.board, street: spot.street, spot: spot.spot,
-                 choice: chosen().label, picked: [...picked].map(i => spot.statements[i].text), statements: spot.statements,
-                 answer: spot.answer, grade: graded };
-  const r = await (await fetch("/quiz/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
-  graded.saved = true;
-  renderAsk();
-  document.getElementById("result").append(el("p", { className: "good" }, `저장했습니다 (records/quiz/${r.saved})`));
-}
-
 async function saveHand() {
-  const body = { mode: "hand", hero: spot.hero, combo: spot.combo, board: spot.board, base: spot.state.base, end: spot.spot, decisions: log };
+  // 지금까지 푼 결정(제출했으면 지금 결정까지)을 핸드 하나로 저장한다
+  const decisions = spot.end || !graded ? log : [...log, record()];
+  const body = { hero: spot.hero, combo: spot.combo, board: spot.board, base: spot.state.base, end: spot.end ? spot.spot : null, decisions };
   const r = await (await fetch("/quiz/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
   handSaved = true;
-  renderEnd();
-  document.getElementById("ask").append(el("p", { className: "good" }, `저장했습니다 (records/quiz/${r.saved})`));
+  if (spot.end) renderEnd(); else renderAsk();
+  document.getElementById(spot.end ? "ask" : "result").append(el("p", { className: "good" }, `저장했습니다 (records/quiz/${r.saved})`));
 }
 
 function showScore() { document.getElementById("score").textContent = `정답 ${score.right} / ${score.total}`; }
-document.getElementById("mode-spot").onclick = () => { mode = "spot"; next(); };
-document.getElementById("mode-hand").onclick = () => { mode = "hand"; next(); };
 showScore();
 next();
 </script>
