@@ -212,8 +212,8 @@ def play(p: Post, tokens: list[str], exact: int, observe=None) -> tuple[list[dic
             return history, None, f"{alive[0]}이(가) 팟 {p.pot:g}BB를 가져갑니다"
         waiting = [n for n in alive if p.left[n] > 0 and (n not in p.acted or p.bets.get(n, 0.0) < p.to_call)]
         movers = [n for n in alive if p.left[n] > 0]
-        if not waiting or (len(movers) == 1 and p.bets.get(movers[0], 0.0) >= p.to_call and movers[0] in p.acted):
-            # 스트리트가 끝났다
+        if not waiting or (len(movers) == 1 and p.bets.get(movers[0], 0.0) >= p.to_call):
+            # 스트리트가 끝났다(칩이 남은 사람이 혼자고 낼 돈이 없으면 할 결정이 없다: 상대가 모두 올인)
             if len(movers) <= 1 or p.street == 2:
                 return history, None, f"쇼다운 · 팟 {p.pot:g}BB"
             p.street += 1
