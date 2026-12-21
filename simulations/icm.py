@@ -22,7 +22,12 @@ def icm(stacks: list[float], payouts: list[float]) -> list[float]:
         work *= alive - k
     if work > EXACT_LIMIT:
         return list(sampled(tuple(stacks), tuple(payouts)))
-    return exact(stacks, payouts)
+    return list(exact_cached(tuple(stacks), tuple(payouts)))
+
+
+@lru_cache(maxsize=4096)
+def exact_cached(stacks: tuple, payouts: tuple) -> tuple:  # 같은 스택을 여러 번 묻는 일이 많다(푸시 레인지 맞추기 등)
+    return tuple(exact(list(stacks), list(payouts)))
 
 
 @lru_cache(maxsize=4096)

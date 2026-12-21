@@ -20,7 +20,7 @@
 import math
 import tomllib
 from dataclasses import dataclass, replace
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -389,6 +389,14 @@ def weight(hands, hero: str) -> float:
 
 
 def equity_vs(hero: str, hands) -> float:
+    if isinstance(hands, frozenset):  # 같은 레인지를 여러 번 묻는다(푸시·콜 레인지 맞추기)
+        return equity_vs_cached(hero, hands)
+    total = weight(hands, hero)
+    return sum(live_combos(v, hero) * equity(hero, v) for v in hands) / total if total else 0.5
+
+
+@lru_cache(maxsize=200_000)
+def equity_vs_cached(hero: str, hands: frozenset) -> float:
     total = weight(hands, hero)
     return sum(live_combos(v, hero) * equity(hero, v) for v in hands) / total if total else 0.5
 
@@ -493,9 +501,9 @@ def icm_call_factor(t: Table, actor: Seat, villain: str, villain_range) -> tuple
     return (sizes[False] / sizes[True] if sizes[True] else 1.0), req[False], req[True]
 
 
-def icm_push_factor(t: Table, actor: Seat, push_range) -> float:
-    """먼저 올인할 때 푸시 레인지 배율. 뒤의 자리는 push_range를 상대로 (ICM 또는 칩) 필요 에퀴티 이상이면 콜하고,
-    처음 콜한 사람과만 맞선다고 본다(오버콜은 없다고 본다)."""
+def push_setup(t: Table, actor: Seat, chips: bool):
+    """푸시 계산에서 푸시 레인지와 상관없는 것: 뒤의 자리마다 (콜 필요 에퀴티, 내가 이길 때·질 때 가치), 폴드·스틸 가치.
+    ICM 계산이 무거워 레인지를 맞추는 동안 한 번만 구한다."""
     me = actor.name
     bets = dict(t.bets) | {me: t.total[me]}
     pot = t.pot + t.total[me] - t.bets[me]
@@ -506,28 +514,66 @@ def icm_push_factor(t: Table, actor: Seat, push_range) -> float:
     rest[names.index(taker)] += t.pot
     steal = [t.total[n] - bets[n] for n in names]
     steal[names.index(me)] += pot
-    sizes = {}
-    for chips in (False, True):
-        people = []
-        for v in behind:
-            fold, win, lose = outcomes(t, v, me, bets, pot)
-            req = need(t, v, me, bets, pot, chips)
-            people.append((callers(push_range, req), worth(t, lose, me, chips), worth(t, win, me, chips)))
-        fold_value, steal_value = worth(t, rest, me, chips), worth(t, steal, me, chips)
-        chosen = []
-        for h in GRID_HANDS:
-            ev, before = 0.0, 1.0
-            for call, won, lost in people:
-                held = weight(GRID_HANDS, h)
-                p = weight(call, h) / held if held else 0.0
-                if p:
-                    eq = equity_vs(h, call)
-                    ev += before * p * (eq * won + (1 - eq) * lost)
-                before *= 1 - p
-            if ev + before * steal_value > fold_value:
-                chosen.append(h)
-        sizes[chips] = sum(map(combos, chosen))
-    return sizes[False] / sizes[True] if sizes[True] else 1.0
+    people = []
+    for v in behind:
+        fold, win, lose = outcomes(t, v, me, bets, pot)
+        people.append((need(t, v, me, bets, pot, chips), worth(t, lose, me, chips), worth(t, win, me, chips)))
+    return people, worth(t, rest, me, chips), worth(t, steal, me, chips)
+
+
+def push_margins(setup, push_range) -> dict[str, float]:
+    """먼저 올인할 때 핸드마다 (푸시 EV − 폴드 EV). 뒤의 자리는 push_range를 상대로 필요 에퀴티 이상이면 콜하고,
+    처음 콜한 사람과만 맞선다고 본다(오버콜은 없다고 본다). 뒤에 남은 사람 수·스택·블라인드·앤티가 들어가 자리마다 달라진다."""
+    base, fold_value, steal_value = setup
+    people = [(callers(push_range, req), won, lost) for req, won, lost in base]
+    margins = {}
+    for h in GRID_HANDS:
+        ev, before = 0.0, 1.0
+        for call, won, lost in people:
+            held = weight(GRID_HANDS, h)
+            p = weight(call, h) / held if held else 0.0
+            if p:
+                eq = equity_vs(h, call)
+                ev += before * p * (eq * won + (1 - eq) * lost)
+            before *= 1 - p
+        margins[h] = ev + before * steal_value - fold_value
+    return margins
+
+
+PUSH_ROUNDS = 8  # 푸시 레인지 ↔ 뒤의 콜 레인지를 이만큼 주고받아 맞춘다
+
+
+PUSH_MEMO: dict = {}  # 같은 테이블 상태의 푸시 레인지(줄을 처음부터 다시 따라갈 때 같은 계산을 되풀이한다)
+
+
+def push_range(t: Table, actor: Seat, start, chips: bool) -> frozenset:
+    key = (actor.name, chips, start, round(t.pot, 2), t.payouts, t.field, t.icm_weight, frozenset(t.folded or ()),
+           tuple((s.name, round(t.total[s.name], 2), round(t.bets[s.name], 2)) for s in t.seats))
+    if key not in PUSH_MEMO:
+        if len(PUSH_MEMO) > 5000:
+            PUSH_MEMO.clear()
+        PUSH_MEMO[key] = fit_push(t, actor, start, chips)
+    return PUSH_MEMO[key]
+
+
+def fit_push(t: Table, actor: Seat, start, chips: bool) -> frozenset:
+    """푸시 레인지: start(기본 표)에서 시작해, 뒤의 콜 레인지에 맞춰 푸시 EV가 폴드보다 큰 핸드를 고르기를 몇 번 되풀이한다.
+    고정 표를 배율로 줄이지 않으므로 자리(뒤에 남은 사람)와 스택에 따라 달라지고, 핸드 순서는 올인 EV로 정해진다."""
+    # 한 번에 바꾸면 '넓게 푸시 → 넓게 콜 → 좁게 푸시 → 좁게 콜…'로 흔들리므로, 크기는 새로 고른 쪽으로 1/2, 1/3, 1/4…만큼만
+    # 옮기고(점점 작게: 수렴한다), 그 크기만큼 (푸시 EV − 폴드 EV)가 큰 핸드부터 채운다(핸드 순서는 올인 EV가 정한다)
+    hands, setup = start, push_setup(t, actor, chips)
+    for k in range(PUSH_ROUNDS):
+        margins = push_margins(setup, hands)
+        size = sum(map(combos, hands))
+        target = size + (sum(combos(h) for h, m in margins.items() if m > 0) - size) / (k + 2)
+        picked, total = [], 0
+        for h in sorted(margins, key=margins.get, reverse=True):
+            if total >= target or margins[h] <= 0 and total > 0 and total + combos(h) / 2 > target:
+                break
+            picked.append(h)
+            total += combos(h)
+        hands = frozenset(picked)
+    return hands  # 수렴한 레인지(경계의 몇 핸드는 마지막 콜 레인지 기준 EV가 0 근처다)
 
 
 @dataclass
@@ -663,17 +709,21 @@ def strategy_for(t: Table, actor: Seat, depth: str, ante_f: float):
 
     if depth == PUSH:
         if level == 0:
-            hands = scale(parse(RANGES["short"]["push"]), ante_f)
+            start = scale(parse(RANGES["short"]["push"]), ante_f)
+            hands = push_range(t, actor, start, True)  # 칩 기준(자리·스택에 따라)
             if t.payouts:
-                f = icm_push_factor(t, actor, hands)
-                hands = scale(hands, f)
+                chip = hands
+                hands = push_range(t, actor, chip, False)  # 상금(ICM) 기준
+                f = sum(map(combos, hands)) / sum(map(combos, chip)) if chip else 1.0
                 notes.append(f"ICM 푸시 ×{f:.2f}")
                 details.append(f"ICM: 상금 기준 푸시 레인지가 칩 기준의 {f:.2f}배 → 푸시 ×{f:.2f}")
             return {h: (1.0, 0.0) for h in hands}, frozenset(), {}, notes, ["푸시폴드: 레이즈는 올인"] + details, "푸시폴드"
         hands = scale(parse(RANGES["short"]["call"]), ante_f)
         if t.payouts and facing_jam:
-            shove = parse(RANGES["short"]["push" if level == 1 else "call"])
-            hands = scale(hands, icm_note(t, actor, last, scale(shove, ante_f), notes, details))
+            shove = scale(parse(RANGES["short"]["push" if level == 1 else "call"]), ante_f)
+            # 줄이거나 늘리는 순서는 셔브 레인지 상대 올인 에퀴티(Chen 순서는 수딧 커넥터를 올인에서 과하게 높인다)
+            order = sorted(GRID_HANDS, key=lambda h: -equity_vs(h, shove))
+            hands = scale(hands, icm_note(t, actor, last, shove, notes, details), order)
         jam = raise_option is not None and not facing_jam
         return ({h: (1.0, 0.0) if jam else (0.0, 1.0) for h in hands}, frozenset(), {}, notes,
                 ["푸시폴드: 레이즈를 받으면 올인, 올인을 받으면 콜"], "푸시폴드")

@@ -86,22 +86,23 @@ def parse(text: str) -> frozenset[str]:
     return frozenset(hands)
 
 
-def scale(hands: frozenset[str], factor: float) -> frozenset[str]:
-    """콤보 수가 factor배에 가장 가깝도록 ORDER 순서로 강한 핸드를 더하거나 약한 핸드를 뺀다."""
+def scale(hands: frozenset[str], factor: float, order: list[str] | None = None) -> frozenset[str]:
+    """콤보 수가 factor배에 가장 가깝도록 order(기본 ORDER) 순서로 강한 핸드를 더하거나 약한 핸드를 뺀다."""
+    order = order or ORDER
     if factor == 1 or not hands:
         return hands
     target = sum(map(combos, hands)) * factor
     result = set(hands)
     total = sum(map(combos, result))
     if factor > 1:
-        for hand in ORDER:
+        for hand in order:
             if hand not in result:
                 if total + combos(hand) - target > target - total:  # 더하면 목표에서 더 멀어진다
                     break
                 result.add(hand)
                 total += combos(hand)
     else:
-        for hand in reversed(ORDER):
+        for hand in reversed(order):
             if hand in result:
                 if target - (total - combos(hand)) > total - target:  # 빼면 목표에서 더 멀어진다
                     break

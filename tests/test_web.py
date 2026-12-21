@@ -150,6 +150,19 @@ class RangeViewTest(unittest.TestCase):
         self.assertIsNone(data["actor"])
         self.assertIn("쇼다운", data["end"])
 
+    def test_push_range_by_position(self):
+        # 9인 모두 10BB: 푸시 레인지는 고정 표가 아니라 뒤에 남은 사람·블라인드·앤티로 핸드마다 EV를 따져 정한다.
+        # 뒤에 남은 사람이 적을수록 넓고(UTG < HJ < CO < BTN < SB), 순서는 올인 EV라 UTG는 J9s·T9s보다 88·A9s·KQo를 민다
+        stacks = "&".join(f"stack={n}:10" for n in ["SB", "BB", "UTG", "UTG%2B1", "UTG%2B2", "LJ", "HJ", "CO", "BTN"])
+        for ante in ("", "&ante=none"):
+            pct = [range_view(f"size=9&{stacks}{ante}&line=" + ",".join(["f"] * i))["raise_pct"] for i in (0, 4, 5, 6, 7)]
+            self.assertEqual(pct, sorted(pct), ante)
+            self.assertGreater(pct[-1], 2 * pct[0])
+        utg = range_view(f"size=9&{stacks}&ante=none")["strategy"]
+        pushes = {h for h, f in utg.items() if f["raise"] > 0}
+        self.assertTrue({"88", "A9s", "KQo"} <= pushes)
+        self.assertFalse({"J9s", "T9s"} & pushes)
+
     def test_held_hand_keeps_its_bluff_share(self):
         # BTN 오픈·BB 콜, 플랍 체크-체크, 턴 Q♠(4♥J♣9♥). BB T♥7♥(오픈엔드 + 플러시 드로우)는 레인지 전체에선 블러프 벳.
         # 핸드 하나만 들고 계산해도 블러프 몫은 레인지 전체의 밸류 벳에서 나오므로 같은 크기에서 벳해야 한다(예전엔 0%)
