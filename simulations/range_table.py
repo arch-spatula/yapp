@@ -1009,6 +1009,39 @@ def postflop_width(seat: Seat, depth: str) -> float:
     return clamp(ratio(seat.read, [("vs_open.raise", sub), ("vs_open.call", sub)], depth))
 
 
+MAX_PRESSURE = 4.0  # ICM 리스크 프리미엄의 상한(남은 칩이 아주 작을 때 비율이 튀지 않게)
+
+
+def icm_pressure(t: Table):
+    """포스트플랍 ICM 리스크 프리미엄 함수 bubble(p, me, opp).
+
+    me와 opp가 남은 칩(작은 쪽)을 걸고 지금 팟을 다툰다고 보고, 폴드했을 때보다 이겨서 얻는 칩 하나의 상금 가치와
+    져서 잃는 칩 하나의 상금 가치를 비교한다(잃는 쪽 ÷ 얻는 쪽). 칩 EV면 1, 버블에서는 1보다 크다.
+    폴드한 자리의 스택과 다른 테이블 스택(t.field)도 ICM에 넣는다. 리엔트리 비중(t.icm_weight)은 worth가 섞는다.
+    """
+    rest = {s.name: t.total[s.name] - t.bets[s.name] for s in t.seats}  # 프리플랍이 끝난 뒤 남은 칩(폴드한 자리 포함)
+    memo = {}
+
+    def bubble(p, me: str, opp: str) -> float:
+        x = min(p.left[me], p.left[opp])
+        if x <= 0:
+            return 1.0
+        base = rest | p.left
+        key = (me, opp, round(p.pot, 1), tuple(round(base[s.name], 1) for s in t.seats))
+        if key not in memo:
+            def value(changes):
+                st = base | changes
+                return worth(t, [st[s.name] for s in t.seats], me, False)
+            fold = value({opp: base[opp] + p.pot})
+            win = value({me: base[me] + p.pot + x, opp: base[opp] - x})
+            lose = value({me: base[me] - x, opp: base[opp] + p.pot + x})
+            gain, loss = (win - fold) / (p.pot + x), (fold - lose) / x
+            memo[key] = min(MAX_PRESSURE, max(1.0, loss / gain)) if gain > 0 else MAX_PRESSURE
+        return memo[key]
+
+    return bubble
+
+
 def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth_of, sizing) -> dict:
     """프리플랍이 끝난 뒤: 포스트플랍 액션을 따라가 남은 레인지, 보드 분석, 차례인 자리의 전략."""
     ranges = line_ranges(seats, ante, result["line"], depth_of, sizing, table.payouts, table.field, table.icm_weight)
@@ -1026,7 +1059,8 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
     start = Post(names, {s.name: round(table.total[s.name] - table.bets[s.name], 1) for s in alive}, table.pot)
     widths = {s.name: postflop_width(s, depth_of(table, s)) for s in alive}
     tokens = [x for x in params.get("post", "").split(",") if x]
-    p, history, actor, end, public = replay(start, tokens, board, exact, {n: ranges[n] for n in names}, held, widths)
+    bubble = icm_pressure(table) if table.payouts else None
+    p, history, actor, end, public = replay(start, tokens, board, exact, {n: ranges[n] for n in names}, held, widths, bubble)
     exact_ranges = {n: held.get(n) or public[n] for n in p.alive()}  # 계산용(콤보 키 그대로)
     shown = {n: {h: round(w, 3) for h, w in class_view(r).items() if w > 0.001} for n, r in exact_ranges.items()}  # 표 칸(클래스)
     focus = params.get("focus") if params.get("focus") in shown else p.alive()[0]
@@ -1049,7 +1083,12 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
     if not actor:
         return out
     acts = post_options(p, actor)
-    results = post_node(p, actor, board, public, held, widths, sizes_of(p, actor))
+    results = post_node(p, actor, board, public, held, widths, sizes_of(p, actor), bubble)
+    icm_notes = []
+    if bubble:  # 해설: 가장 무거운 상대와 맞설 때 잃는 칩이 얻는 칩보다 몇 배 무거운지
+        b, who = max((bubble(p, actor, n), n) for n in p.alive() if n != actor)
+        if b > 1.05:
+                icm_notes.append(f"ICM 리스크 프리미엄 ×{b:.2f} ({who}와 맞설 때 잃는 칩이 얻는 칩보다 {b:.2f}배 무겁다)")
     # 추천 크기: 총 EV가 가장 큰 크기. 어느 크기에서도 벳·레이즈하는 핸드가 없으면 추천하지 않는다.
     # 한 스트리트만 보는 계산은 뒤 스트리트의 가치를 빼먹어 올인을 과대평가하므로, SPR이 JAM_SPR보다 크면 올인은 추천에서 뺀다.
     mine = p.bets.get(actor, 0.0)
@@ -1083,6 +1122,6 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
         "shape": shape_text(chosen["strategy"], weights, chosen["equity"],
                             view_option["label"].split(" ")[0] if view_option else "벳", passive["label"].split(" ")[0],
                             round(100 * bluff_pct / aggr_pct) if aggr_pct else 0),
-        "notes": [], "details": [],
+        "notes": icm_notes, "details": [],
     })
     return out

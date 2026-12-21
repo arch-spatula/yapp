@@ -132,6 +132,18 @@ class RangeViewTest(unittest.TestCase):
         self.assertLess(part["call_pct"], chip)
         self.assertEqual(none["call_pct"], chip)
 
+    def test_postflop_icm_risk_premium(self):
+        # 3명 남고 2명 지급(스톤 버블), BTN 50 · BB 48 · SB 33. 큰 스택끼리 부딪히면 잃는 칩이 훨씬 무겁다:
+        # BB의 동크가 줄고, BB 팟벳을 받은 BTN의 K9o(J 것샷 + K 원오버) 콜도 준다. 리엔트리 비중 0이면 칩 EV와 같다
+        line = "size=3&start=26&stack=SB:33&stack=BB:48&stack=BTN:50&line=r,f,c&board=6d,Tc,Qs"
+        icm = "&payouts=1.8462,1.8462&icm_w="
+        chip, bubble, none = (range_view(line + extra) for extra in ("", icm + "1", icm + "0"))
+        self.assertGreater(float(bubble["notes"][0].split("×")[1].split()[0]), 2)
+        self.assertLess(bubble["raise_pct"], chip["raise_pct"])
+        self.assertEqual((none["raise_pct"], none["call_pct"]), (chip["raise_pct"], chip["call_pct"]))
+        k9 = [range_view(line + extra + "&post=b5.5&hold=BTN:Ks9c")["strategy"]["K9o"]["call"] for extra in ("", icm + "1")]
+        self.assertLess(k9[1], k9[0])
+
     def test_sampled_icm_is_close_to_exact(self):
         from simulations import icm
         stacks, pay = [12, 30, 45, 8, 25, 60, 19, 33, 27], [30, 20, 12, 8]
