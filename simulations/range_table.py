@@ -752,18 +752,24 @@ def strategy_for(t: Table, actor: Seat, depth: str, ante_f: float):
         return strategy, bluff, evs, notes, details, "오픈"
 
     # 레이즈를 받았다. 밸류·콜은 기준 표에서, 넓게 공격하는 상대에게는 넓게 받는다.
+    # 밸류와 콜은 따로 넓히고 줄이되 서로의 핸드는 건너뛴다(그러지 않으면 밸류를 넓힐 때 다음 순서인 콜 핸드를 가져가고,
+    # 콜을 넓힐 때 밸류 핸드부터 더해 결국 콜이 사라진다: SB vs BTN 오픈에 앤티 ×1.23이면 콜 2% → 1%)
     _, name, _ = node(actor, t.raisers, len(t.callers), by_name)
     value, _, call = node_sets(actor, t.raisers, len(t.callers), by_name)
+
+    def apart(hands, factor, other):
+        return scale(hands, factor, [h for h in ORDER if h in hands or h not in other])
+
     if level == 1:
-        value, call = scale(value, D["raise"] * ante_f), scale(call, D["call"] * ante_f)
+        value, call = apart(value, D["raise"] * ante_f, call), apart(call, D["call"] * ante_f, value)
     else:
-        value, call = scale(value, D["raise"]), scale(call, D["call"])
+        value, call = apart(value, D["raise"], call), apart(call, D["call"], value)
     k = len(t.raisers) - 1
     width = read_width(last, k, t.raisers[:k], by_name, depth, "raise")
     call_f = clamp(width)
-    call = scale(call, call_f)
+    call = apart(call, call_f, value)
     if level >= 2:
-        value = scale(value, call_f)
+        value = apart(value, call_f, call)
     notes.append(f"{last.name}({last.read.label}) 상대: 콜 ×{call_f:.2f}")
     details.append(f"{last.name}({last.read.label})의 레이즈 폭이 기준의 {width:.2f}배 → 콜 ×{call_f:.2f}")
     if raise_option is None or facing_jam:  # 올인을 받으면 다시 올릴 수 없다: 밸류는 콜

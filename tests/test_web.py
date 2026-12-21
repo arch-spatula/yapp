@@ -150,6 +150,14 @@ class RangeViewTest(unittest.TestCase):
         self.assertIsNone(data["actor"])
         self.assertIn("쇼다운", data["end"])
 
+    def test_defense_scaling_keeps_call_hands(self):
+        # 9인 BB 앤티, BTN 오픈을 SB가 받는다. 앤티로 디펜스를 ×1.23 넓힐 때 3벳 레인지가 표의 콜 핸드(88·T9s·98s)를
+        # 가져가 콜이 77·ATo만 남던 버그(플랍에서 SB 레인지가 두 칸뿐이었다)
+        data = range_view("size=9&line=f,f,f,f,f,f,r")
+        calls = {h for h, f in data["strategy"].items() if f["call"] > 0}
+        self.assertTrue({"88", "T9s", "98s"} <= calls)
+        self.assertFalse({"88", "T9s", "98s"} & {h for h, f in data["strategy"].items() if f["raise"] > 0 and not f["bluff"]})
+
     def test_push_range_by_position(self):
         # 9인 모두 10BB: 푸시 레인지는 고정 표가 아니라 뒤에 남은 사람·블라인드·앤티로 핸드마다 EV를 따져 정한다.
         # 뒤에 남은 사람이 적을수록 넓고(UTG < HJ < CO < BTN < SB), 순서는 올인 EV라 UTG는 J9s·T9s보다 88·A9s·KQo를 민다
