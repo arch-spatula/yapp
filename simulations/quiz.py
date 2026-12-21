@@ -15,6 +15,7 @@
 import json
 import math
 import random
+import re
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
@@ -248,7 +249,7 @@ def answer_of(rng: random.Random, data: dict, cls: str, combo: str, board: list,
     }
 
 
-GROUPS = ["벳·레이즈 이유", "콜·체크 이유", "레인지·핸드·보드"]
+GROUPS = ["벳·레이즈 이유", "콜·체크 이유", "폴드 이유", "레인지·핸드·보드"]  # 폴드 이유는 벳·레이즈를 받을 때만
 
 
 def pick_statements(rng: random.Random, tags: list[tuple[str, str, bool]]) -> list[tuple[str, str, bool]]:
@@ -269,16 +270,19 @@ def pick_statements(rng: random.Random, tags: list[tuple[str, str, bool]]) -> li
 
 
 def statements(data: dict, cls: str, combo: str, board: list, best: str, f: dict) -> list[tuple[str, str, bool]]:
-    """(묶음, 설명, 참인가). 벳·레이즈 이유, 콜·체크 이유, 레인지·핸드·보드."""
+    """(묶음, 설명, 참인가). 벳·레이즈 이유, 콜·체크 이유, 폴드 이유(받을 때), 레인지·핸드·보드."""
     post = bool(data.get("street"))
-    attack, passive = best == "aggr", best == "passive"
+    attack, passive, fold = best == "aggr", best == "passive", best == "fold"
     facing = any(o["token"] == "f" for o in data["options"])  # 폴드가 있으면 벳·레이즈를 받고 있다(아니면 체크할 수 있다)
     cat = category([combo[:2], combo[2:]], board) if board else None
     shape = data.get("shape", "")
     aggr_shape = shape.split(" · ")[0] if shape and not shape.startswith(("콜", "체크")) else ""
     passive_shape = next((part for part in shape.split(" · ") if part.startswith(("콜", "체크"))), "")
     word = "벳" if post else "레이즈"
-    bet, why, info = GROUPS
+    bet, why, out, info = GROUPS
+    # ICM이 무거운가: 포스트플랍 리스크 프리미엄 ×1.3 이상, 프리플랍 올인 콜 배율 ×0.8 이하
+    icm = [float(m.group(2)) for n in data.get("notes", []) if (m := re.search(r"(리스크 프리미엄|콜) ×([\d.]+)", n))]
+    icm_heavy = any(x >= 1.3 for x in icm) if post else any(x <= 0.8 for x in icm)
     result = [
         (bet, f"밸류 {word}", attack and not f.get("bluff")),
         (bet, f"블러프 {word}", attack and bool(f.get("bluff")) and cat != "draw"),
@@ -295,12 +299,17 @@ def statements(data: dict, cls: str, combo: str, board: list, best: str, f: dict
             (bet, "레인지 벳(레인지 대부분이 벳)", (data.get("raise_pct") or 0) >= RANGE_BET),
             *[(info, f"내 핸드: {label}", key == cat) for key, label in CATEGORIES.items()],
         ]
-        if facing:  # 콜 이유
+        if facing:  # 콜 이유, 폴드 이유
             result += [
                 (why, "팟 오즈가 맞아서 콜", passive),
                 (why, "블러프 캐처로 콜(원 페어)", passive and one_pair),
                 (why, "드로우로 콜(임플라이드 오즈)", passive and cat == "draw"),
                 (why, "트랩: 강한 핸드를 콜로 숨김", passive and cat == "strong"),
+                (out, "팟 오즈가 안 맞아서 폴드(필요 에퀴티보다 낮음)", fold),
+                (out, "맞은 게 없어 폴드(에어)", fold and cat == "air"),
+                (out, "원 페어지만 상대 벳 레인지에 밀려 폴드", fold and one_pair),
+                (out, "드로우지만 오즈가 안 맞아 폴드", fold and cat == "draw"),
+                (out, "ICM: 잃는 칩이 더 무거워 폴드", fold and icm_heavy),
             ]
         else:  # 체크 이유
             result += [
@@ -329,6 +338,20 @@ def statements(data: dict, cls: str, combo: str, board: list, best: str, f: dict
             (why, "BB 디펜스(팟 오즈가 좋음)", passive and facing and data["actor"] == "BB"),
             (why, "트랩: 강한 핸드를 플랫 콜", passive and facing and strong),
         ]
+        # 도미네이트: 오프수트 A·K·Q 하이(페어·수딧이 아닌)는 상대(또는 뒤에서 받을) 레인지의 같은 카드 더 강한 핸드에 밀린다
+        dominated = fold and cls[0] in "AKQ" and cls.endswith("o")
+        if any(h["token"][0] in "ra" for h in data["history"]):  # 레이즈를 받았을 때의 폴드 이유
+            result += [
+                (out, "이 상대 레인지에 비해 너무 약해 폴드", fold),
+                (out, "도미네이트 위험(같은 카드의 더 강한 핸드에 밀림)", dominated),
+                (out, "아웃 오브 포지션이라 폴드(에퀴티 실현이 어려움)", fold and not in_position),
+                (out, "ICM: 올인 콜이 너무 비싸 폴드", fold and icm_heavy),
+            ]
+        elif facing:  # 아무도 레이즈하지 않았을 때(오픈할지)의 폴드 이유
+            result += [
+                (out, "오픈하기엔 너무 약해 폴드(뒤에 남은 사람이 많음)", fold),
+                (out, "도미네이트 위험(같은 카드의 더 강한 핸드에 밀림)", dominated),
+            ]
         if cheap:  # 콜이 싸지 않은 스팟에선 셋 마이닝을 보기로 내지 않는다(오답 보기로도 뜻이 잘못 전해진다)
             result.append((why, "셋 마이닝(유효 스택 5% 미만으로 페어 콜)", passive and pair and not strong))
     return result

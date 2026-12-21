@@ -69,6 +69,23 @@ class QuizTest(unittest.TestCase):
         self.assertTrue(tags["인 포지션이라 콜(에퀴티 실현)"])
         self.assertTrue(tags["셋 마이닝(유효 스택 5% 미만으로 페어 콜)"] is False)  # 50BB에서 2BB = 4%: 보기엔 나오지만 페어가 아니라 거짓
 
+    def test_fold_reasons_only_when_facing(self):
+        # SB가 UTG 오픈을 K♠T♦로 받는다: 폴드 이유 묶음이 생기고, 약함·도미네이트·아웃 오브 포지션이 참
+        data = quiz.range_view("size=6&start=50&line=r,f,f,f")
+        tags = {text: (group, ok) for group, text, ok in quiz.statements(data, "KTo", "KsTd", [], "fold", data["strategy"].get("KTo", {"raise": 0, "call": 0}))}
+        self.assertEqual(tags["이 상대 레인지에 비해 너무 약해 폴드"], ("폴드 이유", True))
+        self.assertTrue(tags["도미네이트 위험(같은 카드의 더 강한 핸드에 밀림)"][1])
+        self.assertTrue(tags["아웃 오브 포지션이라 폴드(에퀴티 실현이 어려움)"][1])
+        self.assertFalse(tags["ICM: 올인 콜이 너무 비싸 폴드"][1])  # 상금 구조 없음
+        # 처음 들어가는 UTG: 받은 레이즈가 없으니 오픈할지의 폴드 이유
+        opener = quiz.range_view("size=6&start=50")
+        tags = {text: ok for _, text, ok in quiz.statements(opener, "72o", "7s2d", [], "fold", {"raise": 0, "call": 0})}
+        self.assertTrue(tags["오픈하기엔 너무 약해 폴드(뒤에 남은 사람이 많음)"])
+        self.assertNotIn("이 상대 레인지에 비해 너무 약해 폴드", tags)
+        # 체크할 수 있는 자리(포스트플랍 첫 액션)엔 폴드 이유가 없다
+        flop = quiz.range_view("size=6&start=50&line=f,f,r,f,f,c&board=Kh,7d,2c")
+        self.assertNotIn("폴드 이유", {g for g, _, _ in quiz.statements(flop, "72o", "7s2d", ["Kh", "7d", "2c"], "passive", {"raise": 0, "call": 1})})
+
     def test_continue_a_spot_to_the_end(self):
         step = quiz.make_spot(4)  # 문제를 푼 뒤 고른 액션대로 이어 풀 수 있다
         combo, n = step["combo"], 0
