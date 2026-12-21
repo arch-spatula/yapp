@@ -180,3 +180,26 @@ class LineupTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             style_of("FISH+FIT_OR_FOLD")  # 피쉬에는 어울리지 않는 습관
 
+
+
+class HomeGameStyleTest(unittest.TestCase):
+    def test_play_range_ignores_position_and_is_not_raised(self):
+        # 처음 치는 사람은 UTG에서도 K2o로 림프하지만 레이즈는 QQ+·AK로만, 조금 쳐본 사람은 두 장 모두 T 이상이어야 들어온다
+        from bots.styles import BEGINNER, NOVICE, style_range
+        self.assertIn("K2o", style_range(BEGINNER, "limp.call"))
+        self.assertIn("J2o", style_range(BEGINNER, "vs_open.call", "EP.BB"))
+        self.assertEqual(style_range(BEGINNER, "open", "UTG"), style_range(BEGINNER, "open", "BTN"))
+        self.assertNotIn("K2o", style_range(BEGINNER, "open", "BTN"))
+        self.assertIn("KTo", style_range(NOVICE, "limp.call"))
+        self.assertNotIn("K9o", style_range(NOVICE, "limp.call"))
+
+    def test_beginner_bluffs_with_big_chips(self):
+        # 블러프는 팟 대비가 아니라 팟 이하에서 가장 큰 칩(팟 3,700이면 1,000칩) 1~3개다
+        from types import SimpleNamespace
+        from bots.styles import BEGINNER, StyleBot
+        from dataclasses import replace
+        bot = StyleBot(replace(BEGINNER, chip_bluff=1), random.Random(0))
+        sizes = {bot._bluff_bet(SimpleNamespace(total_pot_amount=3700), 2467) for _ in range(50)}
+        self.assertEqual(sizes, {1000, 2000, 3000})
+        bot = StyleBot(replace(BEGINNER, chip_bluff=0), random.Random(0))
+        self.assertEqual(bot._bluff_bet(SimpleNamespace(total_pot_amount=3700), 2467), 2467)
