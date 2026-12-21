@@ -11,6 +11,20 @@ def hand(text):
     return score(text.split())
 
 
+class RunoutTest(unittest.TestCase):
+    def test_flop_runouts_use_every_card_evenly(self):
+        # 플랍에서 센 턴·리버에 남은 카드가 정확히 두 번씩(턴 한 번, 리버 한 번) 나온다. 예전엔 무작위 40개라
+        # Q♠T♣6♦에서 J가 나오는 런아웃이 33%(실제 16%)여서 K9의 것샷이 두 배로 맞았다
+        from collections import Counter
+        from simulations.postflop import runouts, versus
+        board = ("6d", "Tc", "Qs")
+        counts = Counter(c for run in runouts(board).runs for c in run)
+        self.assertEqual(set(counts.values()), {2})
+        self.assertEqual(len(counts), 49)
+        k9_vs_set = versus([("K9o", ("Ks", "9c"), 1.0)], [("66", ("6h", "6c"), 1.0)], runouts(board))["K9o"]
+        self.assertAlmostEqual(k9_vs_set, 0.154, delta=0.03)  # 턴·리버 990가지를 다 센 값 0.154
+
+
 class ScoreTest(unittest.TestCase):
     def test_hand_order(self):
         order = ["As Ks Qs Js Ts 2d 3c",  # 스트레이트 플러시

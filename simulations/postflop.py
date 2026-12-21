@@ -12,7 +12,6 @@
 """
 
 import math
-import random
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -24,7 +23,7 @@ BET_SIZES = [20, 25, 33, 50, 66, 75, 100, 120, 150]  # 팟 대비 %
 REALIZATION = {"IP": 0.9, "OOP": 0.75}
 MIX = 0.1  # 두 액션의 EV 차이가 팟의 이만큼이면 약 73:27로 섞는다(시그모이드, 가정). 순수 전략은 레인지를 너무 갈라 놓는다.
 ROUNDS = 2  # 벳 레인지와 상대 대응을 이만큼 주고받아 맞춘다
-FLOP_RUNOUTS = 40  # 플랍에서 턴·리버를 이만큼 뽑아 센다(턴은 남은 리버 카드 전부, 리버는 그대로)
+RIVER_SHIFT = 17  # 플랍 런아웃: 남은 카드 i를 턴, i+RIVER_SHIFT를 리버로 짝지어 센다(턴은 남은 리버 카드 전부, 리버는 그대로)
 VALUES = {r: 14 - i for i, r in enumerate("AKQJT98765432")}
 
 
@@ -90,8 +89,9 @@ class Runouts:
         elif need == 1:
             self.runs = [(c,) for c in left]
         else:
-            rng = random.Random(" ".join(board))
-            self.runs = [tuple(rng.sample(left, 2)) for _ in range(FLOP_RUNOUTS)]
+            # 990여 가지를 다 세면 너무 느려서 남은 카드 수만큼만 센다. 무작위로 뽑으면 어떤 랭크가 많이 나와
+            # 아웃츠가 부풀 수 있으므로(J 것샷이 2배로 맞는 등), 카드마다 턴과 리버에 정확히 한 번씩 나오게 짝짓는다
+            self.runs = [(c, left[(i + RIVER_SHIFT) % len(left)]) for i, c in enumerate(left)]
         self.sets = [set(r) for r in self.runs]
         self.memo = [dict() for _ in self.runs]
 
@@ -212,8 +212,8 @@ def play(p: Post, tokens: list[str], exact: int, observe=None) -> tuple[list[dic
             return history, None, f"{alive[0]}이(가) 팟 {p.pot:g}BB를 가져갑니다"
         waiting = [n for n in alive if p.left[n] > 0 and (n not in p.acted or p.bets.get(n, 0.0) < p.to_call)]
         movers = [n for n in alive if p.left[n] > 0]
-        if not waiting or (len(movers) == 1 and p.bets.get(movers[0], 0.0) >= p.to_call and movers[0] in p.acted):
-            # 스트리트가 끝났다
+        if not waiting or (len(movers) == 1 and p.bets.get(movers[0], 0.0) >= p.to_call):
+            # 스트리트가 끝났다(칩이 남은 사람이 혼자고 낼 돈이 없으면 할 결정이 없다: 상대가 모두 올인)
             if len(movers) <= 1 or p.street == 2:
                 return history, None, f"쇼다운 · 팟 {p.pot:g}BB"
             p.street += 1
@@ -283,11 +283,13 @@ def product(eqs: list[dict[str, float]], hands) -> dict[str, float]:
 
 @lru_cache(maxsize=64)
 def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, ip: bool,
-           mine: tuple, public: tuple, opponents: tuple, sizes: tuple) -> dict:
+           mine: tuple, public: tuple, opponents: tuple, sizes: tuple, pressure: tuple = ()) -> dict:
     """행동할 자리의 전략.
 
     mine은 평가할 핸드(들고 있다고 정했으면 그 핸드, 아니면 모델 레인지), public은 상대가 보는 내 레인지,
     opponents는 (이름, 레인지, 이번 스트리트 낸 칩, 남은 칩, 읽음 배율), sizes는 고려할 벳·레이즈 합계 금액이다.
+    pressure는 ICM 리스크 프리미엄(내 것, 그다음 opponents 순서). 잃는 칩의 가치가 얻는 칩의 몇 배인지라서,
+    EV에서 잃는 쪽에 곱한다(칩 EV면 1). 비어 있으면 모두 1이다.
     돌려주는 값: sizes마다 {strategy: 클래스 → (공격, 수동), bluff, ev: 클래스 → (공격 EV, 수동 EV), total}.
     """
     R = runouts(board)
@@ -298,15 +300,23 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
     river = len(board) == 5
     realize = 1.0 if river else REALIZATION["IP" if ip else "OOP"]
     opp = [(name, expand(dict(rng), board), bet, left, width) for name, rng, bet, left, width in opponents]
+    mine_b = pressure[0] if pressure else 1.0
+    opp_b = {o[0]: (pressure[i + 1] if pressure else 1.0) for i, o in enumerate(opponents)}
     now = product([versus(mine_c, theirs, R) for _, theirs, _, _, _ in opp], hands)  # 지금 레인지들에 대한 에퀴티
     call_amt = min(to_call, my_bet + my_left) - my_bet
+    shove = 1.0 if call_amt == my_left else realize
+
+    def call_ev(eq):  # 이기면 팟을 얻고, 지면 콜한 칩을 잃는다(잃는 쪽에 ICM 프리미엄). 칩 EV로는 eq·(팟+콜)−콜과 같다
+        c = eq * shove
+        return c * pot - mine_b * (1 - c) * call_amt
+
     if facing:
-        passive = {h: now[h] * (pot + call_amt) * (1.0 if call_amt == my_left else realize) - call_amt for h in hands}
+        passive = {h: call_ev(now[h]) for h in hands}
     else:
         passive = {h: now[h] * pot * realize for h in hands}
     pub_hands = sorted({h for h, _, _ in public_c})
     pub_now = product([versus(public_c, theirs, R) for _, theirs, _, _, _ in opp], pub_hands)
-    pub_passive = ({h: pub_now[h] * (pot + call_amt) * (1.0 if call_amt == my_left else realize) - call_amt for h in pub_hands}
+    pub_passive = ({h: call_ev(pub_now[h]) for h in pub_hands}
                    if facing else {h: pub_now[h] * pot * realize for h in pub_hands})
 
     def respond(to, bet_range):
@@ -318,7 +328,8 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
                 conts.append(theirs)
                 continue
             need = min(to, bet + left) - bet
-            odds = need / (pot + risk + need)  # 상대가 콜하는 데 필요한 에퀴티
+            b = opp_b[name]  # 상대의 ICM 프리미엄: 잃을 칩이 b배 무거우니 콜에 필요한 에퀴티가 오른다
+            odds = b * need / (pot + risk + b * need)  # 상대가 콜하는 데 필요한 에퀴티
             strength = versus(theirs, bet_range, R)  # 상대 핸드가 내 벳 레인지에 대해 얼마나 강한지
             weight = {}
             for h, _, w in theirs:
@@ -332,8 +343,10 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
             conts.append(continuing(theirs, strength, keep) if keep > 0 else None)
         return conts, fold_all, added, max(odds_all, default=0.0)
 
-    def pick(cs, hands, passive, to, answer):
-        """cs의 클래스마다 벳·레이즈 EV와 전략(블러프는 팟 오즈만큼까지, EV 큰 순서)."""
+    def pick(cs, hands, passive, to, answer, allowed=None):
+        """cs의 클래스마다 벳·레이즈 EV와 전략(블러프는 팟 오즈만큼까지, EV 큰 순서).
+        allowed가 있으면 블러프 빈도를 레인지 전체에서 정한 값(클래스마다)으로 쓴다: 핸드 하나만 들고 계산할 때
+        블러프 몫은 그 핸드가 아니라 상대가 보는 레인지 전체의 밸류 벳에서 나오기 때문이다."""
         conts, fold_all, added, ratio = answer
         risk = min(to, my_bet + my_left) - my_bet
         combos = {h: sum(1 for x, _, _ in cs if x == h) for h in hands}
@@ -342,13 +355,21 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
         called = product([versus(cs, c, R) for c in live], hands)
         called_pot = pot + risk + (added / (1 - fold_all) if fold_all < 1 else 0.0)
         r = 1.0 if risk >= my_left or river else realize
-        aggr = {h: fold_all * pot + (1 - fold_all) * (called[h] * called_pot * r - risk) for h in hands}
+        # 콜받으면 c 확률로 called_pot을 가져가고, 아니면 건 칩을 잃는다(잃는 쪽에 ICM 프리미엄)
+        aggr = {h: fold_all * pot + (1 - fold_all) * (called[h] * r * (called_pot - risk) - mine_b * (1 - called[h] * r) * risk)
+                for h in hands}
         base = {h: max(passive[h], 0.0) if facing else passive[h] for h in hands}
         raw = {h: sigmoid((aggr[h] - base[h]) / (MIX * pot)) for h in hands}
         value = [h for h in hands if called[h] >= 0.5]
         freq = {h: raw[h] for h in value}
         budget = ratio / (1 - ratio) * sum(combos[h] * freq[h] for h in value) if ratio < 1 else 0.0  # 블러프 / (밸류 + 블러프) ≤ ratio
         bluff = set()
+        if allowed is not None:
+            budget = 0.0
+            for h in hands:
+                if called[h] < 0.5 and allowed.get(h, 0.0) > 0:
+                    freq[h] = min(raw[h], allowed[h])
+                    bluff.add(h)
         for h in sorted((h for h in hands if called[h] < 0.5), key=lambda h: aggr[h] - base[h], reverse=True):
             if budget <= 0 or raw[h] < 0.05:
                 break
@@ -367,16 +388,24 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
     results = {}
     for to in sizes:
         # 상대는 내 벳 레인지에 맞춰 계속하고, 나는 그 대응에 맞춰 벳 레인지를 정한다. 몇 번 주고받아 맞춘다.
-        bet_range = public_c
+        # 한 번에 바꾸면 '넓게 벳 → 상대가 많이 콜 → 좁게 벳 → 상대가 다 폴드 → 넓게…'로 흔들리므로, 벳 빈도를 직전과 반씩 섞는다
+        bet_range, freq = public_c, dict.fromkeys(pub_hands, 1.0)
         for _ in range(ROUNDS):
             mine_public = pick(public_c, pub_hands, pub_passive, to, respond(to, bet_range))
-            narrowed = [(h, c, w * mine_public["strategy"][h][0]) for h, c, w in public_c if mine_public["strategy"][h][0]]
+            freq = {h: (freq[h] + mine_public["strategy"][h][0]) / 2 for h in pub_hands}
+            narrowed = [(h, c, w * freq[h]) for h, c, w in public_c if freq[h] > 0.01]
             if not narrowed:
                 break
             bet_range = narrowed
-        results[to] = pick(mine_c, hands, passive, to, respond(to, bet_range))
+        answer = respond(to, bet_range)
+        allowed = None
+        if mine != public:  # 핸드를 정했으면 블러프 몫은 레인지 전체 기준
+            whole = pick(public_c, pub_hands, pub_passive, to, answer)
+            allowed = {h: whole["strategy"][h][0] for h in whole["bluff"]}
+        results[to] = pick(mine_c, hands, passive, to, answer, allowed)
     if not sizes:  # 벳·레이즈를 할 수 없으면(상대가 모두 올인) 수동만
         strategy = {h: (0.0, 1.0 if (passive[h] > 0 or not facing) else 0.0) for h in hands}
+        combos = {h: sum(1 for x, _, _ in mine_c if x == h) for h in hands}  # pick() 안의 combos와 같은 셈(여기서는 직접 센다)
         results[None] = {"strategy": strategy, "bluff": set(), "ev": {h: (None, round(passive[h], 2)) for h in hands},
                          "total": sum(combos[h] * max(passive[h], 0) for h in hands) / max(sum(combos.values()), 1)}
     for r in results.values():  # 레인지 유형 판정에 쓰는 핸드 강도(지금 상대 레인지들에 대한 에퀴티)
@@ -388,16 +417,20 @@ def frozen(rng: dict[str, float]) -> tuple:
     return tuple(sorted((h, round(w, 3)) for h, w in rng.items() if w > 0.001))
 
 
-def node(p: Post, actor: str, board: list[str], public: dict, held: dict, widths: dict, sizes: list[float]) -> dict:
-    """p에서 actor가 고를 전략. public은 자리마다 모델 레인지, held는 들고 있다고 정한 핸드(그 자리에 대해 아는 것)."""
+def node(p: Post, actor: str, board: list[str], public: dict, held: dict, widths: dict, sizes: list[float], bubble=None) -> dict:
+    """p에서 actor가 고를 전략. public은 자리마다 모델 레인지, held는 들고 있다고 정한 핸드(그 자리에 대해 아는 것).
+    bubble(p, me, opp)은 me가 opp와 맞설 때의 ICM 리스크 프리미엄(없으면 칩 EV)."""
     alive = p.alive()
     opponents = tuple((n, frozen(held.get(n) or public[n]), p.bets.get(n, 0.0), p.left[n], widths[n])
                       for n in alive if n != actor)
+    pressure = ()
+    if bubble:  # 나는 가장 무거운 상대 기준, 상대마다는 나와 맞설 때 기준
+        pressure = (max(bubble(p, actor, o[0]) for o in opponents),) + tuple(bubble(p, o[0], actor) for o in opponents)
     return decide(tuple(board[:3 + p.street]), p.pot, actor, p.bets.get(actor, 0.0), p.left[actor], actor == alive[-1],
-                  frozen(held.get(actor) or public[actor]), frozen(public[actor]), opponents, tuple(sizes))
+                  frozen(held.get(actor) or public[actor]), frozen(public[actor]), opponents, tuple(sizes), pressure)
 
 
-def replay(start: Post, tokens: list[str], board: list[str], exact: int, ranges: dict, held: dict, widths: dict):
+def replay(start: Post, tokens: list[str], board: list[str], exact: int, ranges: dict, held: dict, widths: dict, bubble=None):
     """토큰을 따라가며 자리마다 고른 액션의 모델 빈도를 곱해 레인지를 좁힌다. (상태, 지나온 액션, 행동할 자리, 멈춘 까닭, 레인지)."""
     public = {n: dict(r) for n, r in ranges.items()}
 
@@ -405,10 +438,10 @@ def replay(start: Post, tokens: list[str], board: list[str], exact: int, ranges:
         if choice["kind"] == "fold":
             return
         if choice["kind"] == "aggr":
-            result = node(p, actor, board, public, {}, widths, [choice["to"]])[choice["to"]]
+            result = node(p, actor, board, public, {}, widths, [choice["to"]], bubble)[choice["to"]]
             part = 0
         else:
-            result = best(node(p, actor, board, public, {}, widths, sizes_of(p, actor)))
+            result = best(node(p, actor, board, public, {}, widths, sizes_of(p, actor), bubble))
             part = 1
         freq = {h: f[part] for h, f in result["strategy"].items()}
         if any(freq.values()):

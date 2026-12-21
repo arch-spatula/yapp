@@ -104,6 +104,87 @@ def weight(query, part="raise"):
 
 
 class RangeViewTest(unittest.TestCase):
+    def test_short_opener_sets_the_effective_stack(self):
+        # 50BB BTN이 15BB CO 오픈을 받으면 유효 스택은 15(뒤의 50BB 블라인드가 아니라 팟에 들어온 상대 기준),
+        # 3벳은 CO를 올인시키는 크기(15)다. 오픈할 때는 지금처럼 남은 모든 상대 기준
+        deep = range_view("size=6&start=50&line=f,f,r")
+        short = range_view("size=6&start=50&line=f,f,r&stack=CO:15")
+        self.assertEqual((deep["effective"], deep["raise_label"]), (50, "3벳 6"))
+        self.assertEqual((short["effective"], short["raise_label"]), (15, "3벳 15"))
+        self.assertEqual(range_view("size=6&start=50&line=f,f&stack=CO:15")["effective"], 15)  # CO 자신의 오픈: 내 스택이 작다
+        self.assertEqual(range_view("size=6&start=50&line=f&stack=CO:15")["effective"], 50)  # HJ 오픈: 남은 상대 중 가장 큰 50
+
+    def test_postflop_with_a_push_fold_stack(self):
+        # 9BB BB가 HJ 오픈을 콜한 플랍: 유효 스택이 푸시폴드 구간인 자리가 있어도 계산된다(예전엔 KeyError: 'push')
+        data = range_view("size=6&start=50&stack=BB:9&line=f,r,f,f,f,c&board=Kh,7d,2c")
+        self.assertEqual(data["street"], "플랍")
+        self.assertIsNotNone(data["actor"])
+
+    def test_bubble_icm_with_other_tables(self):
+        # 9인 20BB, BTN 올인을 BB가 받는다. 남은 19명(다른 테이블 10명) 중 18명 지급이면 콜이 크게 준다.
+        # ICM 비중 0(리엔트리)이면 칩 EV와 같고, 0.3이면 그 사이다
+        pay = ",".join(["4", "3", "3"] + ["2"] * 5 + ["1.5"] * 10)
+        base = f"size=9&start=20&line=f,f,f,f,f,f,a,f&payouts={pay}&field=" + ",".join(["20"] * 10)
+        chip = range_view("size=9&start=20&line=f,f,f,f,f,f,a,f")["call_pct"]
+        full, part, none = (range_view(base + f"&icm_w={w}") for w in (1, 0.3, 0))
+        self.assertEqual(full["icm"]["left"], 19)
+        self.assertLess(full["call_pct"], part["call_pct"])
+        self.assertLess(part["call_pct"], chip)
+        self.assertEqual(none["call_pct"], chip)
+
+    def test_postflop_icm_risk_premium(self):
+        # 3명 남고 2명 지급(스톤 버블), BTN 50 · BB 48 · SB 33. 큰 스택끼리 부딪히면 잃는 칩이 훨씬 무겁다:
+        # BB의 동크가 줄고, BB 팟벳을 받은 BTN의 K9o(J 것샷 + K 원오버) 콜도 준다. 리엔트리 비중 0이면 칩 EV와 같다
+        line = "size=3&start=26&stack=SB:33&stack=BB:48&stack=BTN:50&line=r,f,c&board=6d,Tc,Qs"
+        icm = "&payouts=1.8462,1.8462&icm_w="
+        chip, bubble, none = (range_view(line + extra) for extra in ("", icm + "1", icm + "0"))
+        self.assertGreater(float(bubble["notes"][0].split("×")[1].split()[0]), 2)
+        self.assertLess(bubble["raise_pct"], chip["raise_pct"])
+        self.assertEqual((none["raise_pct"], none["call_pct"]), (chip["raise_pct"], chip["call_pct"]))
+        k9 = [range_view(line + extra + "&post=b5.5&hold=BTN:Ks9c")["strategy"]["K9o"]["call"] for extra in ("", icm + "1")]
+        self.assertLess(k9[1], k9[0])
+
+    def test_no_decision_when_everyone_else_is_allin(self):
+        # 3인 스톤 버블: BTN 10BB 올인, SB 20BB 콜, BB 폴드. SB만 칩이 남았으니 플랍 체크는 결정이 아니다 → 쇼다운
+        data = range_view("size=3&start=20&stack=BTN:10&stack=SB:20&stack=BB:8&line=a,c,f&board=4s,Ad,3h")
+        self.assertIsNone(data["actor"])
+        self.assertIn("쇼다운", data["end"])
+
+    def test_push_range_by_position(self):
+        # 9인 모두 10BB: 푸시 레인지는 고정 표가 아니라 뒤에 남은 사람·블라인드·앤티로 핸드마다 EV를 따져 정한다.
+        # 뒤에 남은 사람이 적을수록 넓고(UTG < HJ < CO < BTN < SB), 순서는 올인 EV라 UTG는 J9s·T9s보다 88·A9s·KQo를 민다
+        stacks = "&".join(f"stack={n}:10" for n in ["SB", "BB", "UTG", "UTG%2B1", "UTG%2B2", "LJ", "HJ", "CO", "BTN"])
+        for ante in ("", "&ante=none"):
+            pct = [range_view(f"size=9&{stacks}{ante}&line=" + ",".join(["f"] * i))["raise_pct"] for i in (0, 4, 5, 6, 7)]
+            self.assertEqual(pct, sorted(pct), ante)
+            self.assertGreater(pct[-1], 2 * pct[0])
+        utg = range_view(f"size=9&{stacks}&ante=none")["strategy"]
+        pushes = {h for h, f in utg.items() if f["raise"] > 0}
+        self.assertTrue({"88", "A9s", "KQo"} <= pushes)
+        self.assertFalse({"J9s", "T9s"} & pushes)
+
+    def test_held_hand_keeps_its_bluff_share(self):
+        # BTN 오픈·BB 콜, 플랍 체크-체크, 턴 Q♠(4♥J♣9♥). BB T♥7♥(오픈엔드 + 플러시 드로우)는 레인지 전체에선 블러프 벳.
+        # 핸드 하나만 들고 계산해도 블러프 몫은 레인지 전체의 밸류 벳에서 나오므로 같은 크기에서 벳해야 한다(예전엔 0%)
+        q = "size=6&start=37&stack=BTN:18&stack=BB:50&line=f,f,f,r,f,c&board=4h,Jc,9h,Qs&post=x,x"
+        whole = range_view(q)
+        held = range_view(q + f"&hold=BB:Th7h&view={whole['view']}")
+        self.assertTrue(whole["strategy"]["T7s"]["bluff"])
+        self.assertTrue(held["strategy"]["T7s"]["bluff"])
+        self.assertAlmostEqual(held["strategy"]["T7s"]["raise"], whole["strategy"]["T7s"]["raise"], delta=0.15)
+
+    def test_sampled_icm_is_close_to_exact(self):
+        from simulations import icm
+        stacks, pay = [12, 30, 45, 8, 25, 60, 19, 33, 27], [30, 20, 12, 8]
+        exact, sampled = icm.exact(stacks, pay), icm.sampled(tuple(stacks), tuple(pay))
+        self.assertLess(max(abs(x - y) for x, y in zip(exact, sampled)), 0.06 * max(exact))
+        self.assertAlmostEqual(sum(sampled), sum(pay), places=6)
+
+    def test_facing_postflop_allin(self):
+        # 상대가 올인해 벳·레이즈를 할 수 없는 자리(예전엔 NameError: combos)
+        data = range_view("size=6&start=30&line=f,f,r,f,f,c&board=Kh,7d,2c&post=x,a")
+        self.assertEqual((data["actor"], [o["token"] for o in data["options"]], data["bet_sizes"]), ("BB", ["f", "c"], []))
+
     def test_defaults(self):
         data = range_view("")
         self.assertEqual((data["size"], data["start"], data["ante"], data["actor"], data["spot"], data["line"]),

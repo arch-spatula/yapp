@@ -20,7 +20,7 @@
 import math
 import tomllib
 from dataclasses import dataclass, replace
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -74,6 +74,7 @@ GAP_WIDE = 0.95
 PRE_MIX = 0.006  # 프리플랍 블러프·오픈 빈도 섞기의 폭(τ = 팟 × 이 값, BB). 클수록 경계 근처를 넓게 섞는다(가정)
 MIN_FREQ = 0.05  # 이보다 낮은 빈도는 0으로 본다
 JAM_SPR = 3  # 포스트플랍에서 남은 스택이 팟의 이만큼보다 크면 올인을 추천하지 않는다
+OVERBET = 100  # 팟의 이 %보다 큰 벳은 벳 레인지가 폴러라이즈드(넛 + 블러프)일 때만 추천한다
 JAM_SHARE = 0.4  # 레이즈 크기가 스택의 이만큼 이상이면 올인으로 바꾼다
 OVERCALL_PER_CALLER = 0.8  # 콜러가 한 명 늘 때마다 오버콜 폭을 이 배로 좁힌다(가정)
 
@@ -168,13 +169,16 @@ class Table:
     folded: set | None = None
     called: dict | None = None  # 자리 → 콜할 때 받고 있던 레이즈 수(0이면 림프)
     sizing: tuple = ("auto", OPEN_BB, 3.5, 2.3)  # (방법, 커스텀 오픈 BB, 3벳 배수, 4벳 이후 배수)
-    payouts: tuple = ()  # 매장 게임의 등수별 상금(바인권 매수). 있으면 올인 결정에 ICM을 쓴다
+    payouts: tuple = ()  # 등수별 상금(매장 게임은 바인권 매수). 있으면 올인 결정에 ICM을 쓴다
+    field: tuple = ()  # 다른 테이블에 남은 사람들의 스택(BB). ICM은 이 테이블과 함께 계산한다
+    icm_weight: float = 1.0  # ICM 비중(리엔트리할 수 있으면 낮다). 나머지는 칩 EV(칩 비율 × 상금 총액)
 
     def live(self, name):  # 아직 행동할 수 있는 자리(폴드·올인 아님)
         return name not in self.folded and self.bets[name] < self.total[name]
 
 
-def deal(seats: list[Seat], ante: str, sizing: tuple = ("auto", OPEN_BB, 3.5, 2.3), payouts: tuple = ()) -> Table:
+def deal(seats: list[Seat], ante: str, sizing: tuple = ("auto", OPEN_BB, 3.5, 2.3), payouts: tuple = (),
+         field: tuple = (), weight: float = 1.0) -> Table:
     """블라인드와 앤티를 낸 처음 상태."""
     size = len(seats)
     antes = {s.name: min(s.stack, ANTES[ante][1](size, s.key == "BB")) for s in seats}
@@ -182,7 +186,7 @@ def deal(seats: list[Seat], ante: str, sizing: tuple = ("auto", OPEN_BB, 3.5, 2.
     blinds = {0: 1.0, 1: 0.5} if size == 2 else {0: 0.5, 1: 1.0}  # 헤즈업은 0번이 BB, 1번이 버튼·SB
     bets = {s.name: min(total[s.name], blinds.get(s.index, 0.0)) for s in seats}
     return Table(seats, total, bets, sum(antes.values()) + sum(bets.values()), raisers=[], callers=[], acted=set(), folded=set(), called={},
-                 sizing=sizing, payouts=payouts)
+                 sizing=sizing, payouts=payouts, field=field, icm_weight=weight)
 
 
 def raise_name(level: int) -> str:
@@ -216,6 +220,11 @@ def raise_size(t: Table, actor: Seat, depth: str) -> float:
         else:
             to = t.to_call * (four if method == "custom" else 2.2 if ip else 2.5)
     to = max(to, t.to_call + t.last_raise)
+    if t.raisers and t.raisers[-1] != actor.name:
+        # 레이저가 숏이면 이 레이즈가 그 스택의 큰 몫을 쓰게 한다: 레이저를 올인시키는 크기로(15BB 오프너에게는 3벳 15)
+        cover = t.total[t.raisers[-1]]
+        if cover > t.to_call and to >= JAM_SHARE * cover:
+            to = max(cover, t.to_call + t.last_raise)
     return t.total[actor.name] if to >= JAM_SHARE * t.total[actor.name] else round(to, 1)
 
 
@@ -380,6 +389,14 @@ def weight(hands, hero: str) -> float:
 
 
 def equity_vs(hero: str, hands) -> float:
+    if isinstance(hands, frozenset):  # 같은 레인지를 여러 번 묻는다(푸시·콜 레인지 맞추기)
+        return equity_vs_cached(hero, hands)
+    total = weight(hands, hero)
+    return sum(live_combos(v, hero) * equity(hero, v) for v in hands) / total if total else 0.5
+
+
+@lru_cache(maxsize=200_000)
+def equity_vs_cached(hero: str, hands: frozenset) -> float:
     total = weight(hands, hero)
     return sum(live_combos(v, hero) * equity(hero, v) for v in hands) / total if total else 0.5
 
@@ -458,7 +475,13 @@ def outcomes(t: Table, hero: str, villain: str, bets: dict, pot: float) -> list[
 def worth(t: Table, stacks: list[float], name: str, chips: bool) -> float:
     """그 자리의 가치: 칩 기준이면 칩, 아니면 ICM 상금 기댓값."""
     i = next(k for k, s in enumerate(t.seats) if s.name == name)
-    return stacks[i] if chips else icm(stacks, list(t.payouts))[i]
+    if chips:
+        return stacks[i]
+    everyone = list(stacks) + list(t.field)  # 다른 테이블 사람도 같은 상금을 다툰다
+    value = icm(everyone, list(t.payouts))[i]
+    if t.icm_weight < 1:  # 리엔트리할 수 있으면 탈락 부담이 작다: 칩 EV(칩 비율 × 상금 총액)와 섞는다
+        value = t.icm_weight * value + (1 - t.icm_weight) * stacks[i] / sum(everyone) * sum(t.payouts)
+    return value
 
 
 def need(t: Table, hero: str, villain: str, bets: dict, pot: float, chips: bool) -> float:
@@ -478,9 +501,9 @@ def icm_call_factor(t: Table, actor: Seat, villain: str, villain_range) -> tuple
     return (sizes[False] / sizes[True] if sizes[True] else 1.0), req[False], req[True]
 
 
-def icm_push_factor(t: Table, actor: Seat, push_range) -> float:
-    """먼저 올인할 때 푸시 레인지 배율. 뒤의 자리는 push_range를 상대로 (ICM 또는 칩) 필요 에퀴티 이상이면 콜하고,
-    처음 콜한 사람과만 맞선다고 본다(오버콜은 없다고 본다)."""
+def push_setup(t: Table, actor: Seat, chips: bool):
+    """푸시 계산에서 푸시 레인지와 상관없는 것: 뒤의 자리마다 (콜 필요 에퀴티, 내가 이길 때·질 때 가치), 폴드·스틸 가치.
+    ICM 계산이 무거워 레인지를 맞추는 동안 한 번만 구한다."""
     me = actor.name
     bets = dict(t.bets) | {me: t.total[me]}
     pot = t.pot + t.total[me] - t.bets[me]
@@ -491,28 +514,66 @@ def icm_push_factor(t: Table, actor: Seat, push_range) -> float:
     rest[names.index(taker)] += t.pot
     steal = [t.total[n] - bets[n] for n in names]
     steal[names.index(me)] += pot
-    sizes = {}
-    for chips in (False, True):
-        people = []
-        for v in behind:
-            fold, win, lose = outcomes(t, v, me, bets, pot)
-            req = need(t, v, me, bets, pot, chips)
-            people.append((callers(push_range, req), worth(t, lose, me, chips), worth(t, win, me, chips)))
-        fold_value, steal_value = worth(t, rest, me, chips), worth(t, steal, me, chips)
-        chosen = []
-        for h in GRID_HANDS:
-            ev, before = 0.0, 1.0
-            for call, won, lost in people:
-                held = weight(GRID_HANDS, h)
-                p = weight(call, h) / held if held else 0.0
-                if p:
-                    eq = equity_vs(h, call)
-                    ev += before * p * (eq * won + (1 - eq) * lost)
-                before *= 1 - p
-            if ev + before * steal_value > fold_value:
-                chosen.append(h)
-        sizes[chips] = sum(map(combos, chosen))
-    return sizes[False] / sizes[True] if sizes[True] else 1.0
+    people = []
+    for v in behind:
+        fold, win, lose = outcomes(t, v, me, bets, pot)
+        people.append((need(t, v, me, bets, pot, chips), worth(t, lose, me, chips), worth(t, win, me, chips)))
+    return people, worth(t, rest, me, chips), worth(t, steal, me, chips)
+
+
+def push_margins(setup, push_range) -> dict[str, float]:
+    """먼저 올인할 때 핸드마다 (푸시 EV − 폴드 EV). 뒤의 자리는 push_range를 상대로 필요 에퀴티 이상이면 콜하고,
+    처음 콜한 사람과만 맞선다고 본다(오버콜은 없다고 본다). 뒤에 남은 사람 수·스택·블라인드·앤티가 들어가 자리마다 달라진다."""
+    base, fold_value, steal_value = setup
+    people = [(callers(push_range, req), won, lost) for req, won, lost in base]
+    margins = {}
+    for h in GRID_HANDS:
+        ev, before = 0.0, 1.0
+        for call, won, lost in people:
+            held = weight(GRID_HANDS, h)
+            p = weight(call, h) / held if held else 0.0
+            if p:
+                eq = equity_vs(h, call)
+                ev += before * p * (eq * won + (1 - eq) * lost)
+            before *= 1 - p
+        margins[h] = ev + before * steal_value - fold_value
+    return margins
+
+
+PUSH_ROUNDS = 8  # 푸시 레인지 ↔ 뒤의 콜 레인지를 이만큼 주고받아 맞춘다
+
+
+PUSH_MEMO: dict = {}  # 같은 테이블 상태의 푸시 레인지(줄을 처음부터 다시 따라갈 때 같은 계산을 되풀이한다)
+
+
+def push_range(t: Table, actor: Seat, start, chips: bool) -> frozenset:
+    key = (actor.name, chips, start, round(t.pot, 2), t.payouts, t.field, t.icm_weight, frozenset(t.folded or ()),
+           tuple((s.name, round(t.total[s.name], 2), round(t.bets[s.name], 2)) for s in t.seats))
+    if key not in PUSH_MEMO:
+        if len(PUSH_MEMO) > 5000:
+            PUSH_MEMO.clear()
+        PUSH_MEMO[key] = fit_push(t, actor, start, chips)
+    return PUSH_MEMO[key]
+
+
+def fit_push(t: Table, actor: Seat, start, chips: bool) -> frozenset:
+    """푸시 레인지: start(기본 표)에서 시작해, 뒤의 콜 레인지에 맞춰 푸시 EV가 폴드보다 큰 핸드를 고르기를 몇 번 되풀이한다.
+    고정 표를 배율로 줄이지 않으므로 자리(뒤에 남은 사람)와 스택에 따라 달라지고, 핸드 순서는 올인 EV로 정해진다."""
+    # 한 번에 바꾸면 '넓게 푸시 → 넓게 콜 → 좁게 푸시 → 좁게 콜…'로 흔들리므로, 크기는 새로 고른 쪽으로 1/2, 1/3, 1/4…만큼만
+    # 옮기고(점점 작게: 수렴한다), 그 크기만큼 (푸시 EV − 폴드 EV)가 큰 핸드부터 채운다(핸드 순서는 올인 EV가 정한다)
+    hands, setup = start, push_setup(t, actor, chips)
+    for k in range(PUSH_ROUNDS):
+        margins = push_margins(setup, hands)
+        size = sum(map(combos, hands))
+        target = size + (sum(combos(h) for h, m in margins.items() if m > 0) - size) / (k + 2)
+        picked, total = [], 0
+        for h in sorted(margins, key=margins.get, reverse=True):
+            if total >= target or margins[h] <= 0 and total > 0 and total + combos(h) / 2 > target:
+                break
+            picked.append(h)
+            total += combos(h)
+        hands = frozenset(picked)
+    return hands  # 수렴한 레인지(경계의 몇 핸드는 마지막 콜 레인지 기준 EV가 0 근처다)
 
 
 @dataclass
@@ -648,17 +709,21 @@ def strategy_for(t: Table, actor: Seat, depth: str, ante_f: float):
 
     if depth == PUSH:
         if level == 0:
-            hands = scale(parse(RANGES["short"]["push"]), ante_f)
+            start = scale(parse(RANGES["short"]["push"]), ante_f)
+            hands = push_range(t, actor, start, True)  # 칩 기준(자리·스택에 따라)
             if t.payouts:
-                f = icm_push_factor(t, actor, hands)
-                hands = scale(hands, f)
+                chip = hands
+                hands = push_range(t, actor, chip, False)  # 상금(ICM) 기준
+                f = sum(map(combos, hands)) / sum(map(combos, chip)) if chip else 1.0
                 notes.append(f"ICM 푸시 ×{f:.2f}")
                 details.append(f"ICM: 상금 기준 푸시 레인지가 칩 기준의 {f:.2f}배 → 푸시 ×{f:.2f}")
             return {h: (1.0, 0.0) for h in hands}, frozenset(), {}, notes, ["푸시폴드: 레이즈는 올인"] + details, "푸시폴드"
         hands = scale(parse(RANGES["short"]["call"]), ante_f)
         if t.payouts and facing_jam:
-            shove = parse(RANGES["short"]["push" if level == 1 else "call"])
-            hands = scale(hands, icm_note(t, actor, last, scale(shove, ante_f), notes, details))
+            shove = scale(parse(RANGES["short"]["push" if level == 1 else "call"]), ante_f)
+            # 줄이거나 늘리는 순서는 셔브 레인지 상대 올인 에퀴티(Chen 순서는 수딧 커넥터를 올인에서 과하게 높인다)
+            order = sorted(GRID_HANDS, key=lambda h: -equity_vs(h, shove))
+            hands = scale(hands, icm_note(t, actor, last, shove, notes, details), order)
         jam = raise_option is not None and not facing_jam
         return ({h: (1.0, 0.0) if jam else (0.0, 1.0) for h in hands}, frozenset(), {}, notes,
                 ["푸시폴드: 레이즈를 받으면 올인, 올인을 받으면 콜"], "푸시폴드")
@@ -755,14 +820,14 @@ GRID_HANDS = [hand for row in GRID for hand in row]
 
 
 def line_ranges(seats: list[Seat], ante: str, line: list[str], depth_of, sizing: tuple,
-                payouts: tuple = ()) -> dict[str, dict[str, float]]:
+                payouts: tuple = (), field: tuple = (), weight: float = 1.0) -> dict[str, dict[str, float]]:
     """줄을 처음부터 다시 따라가며, 자리마다 고른 액션의 모델 빈도를 곱해 남은 레인지(핸드 → 비중)를 만든다.
 
     모델이 그 액션을 0%로 보는 경우(예: 모델 밖의 콜)는 그 결정은 레인지를 좁히지 않는다.
     """
     weights = {s.name: dict.fromkeys(GRID_HANDS, 1.0) for s in seats}
     for i, token in enumerate(line):
-        t = deal(seats, ante, sizing, payouts)
+        t = deal(seats, ante, sizing, payouts, field, weight)
         _, actor, _ = play(t, line[:i], depth_of)
         if actor is None or token == "f":
             continue
@@ -814,6 +879,12 @@ def range_view(query: str) -> dict:
         ante = "bb" if ante_chips else "none"
         entries = int(number(params.get("entries", ""), max(size, info.get("start_players", size)), size))  # 총 엔트리 수
         pay = tuple(game_payouts(info, entries))
+    # 매장 게임을 고르지 않았으면 상금을 직접 받을 수 있다(payouts=1등,2등,…). field는 다른 테이블 스택, icm_w는 ICM 비중
+    if not pay and params.get("payouts"):
+        pay = tuple(x for x in (number(v, None, 0.0) for v in params["payouts"].split(",")) if x)
+    field = tuple(x for x in (number(v, None, 0.1) for v in params.get("field", "").split(",") if v) if x)
+    weight = number(params.get("icm_w", ""), 1.0, 0.0)
+    weight = min(weight, 1.0)
     method = params.get("sizing") if params.get("sizing") in SIZINGS else "auto"
     custom = {k: number(params.get(f"c_{k}", ""), v, 1.0) for k, v in CUSTOM_DEFAULTS.items()}
     sizing = (method, custom["open"], custom["three"], custom["four"])
@@ -848,14 +919,23 @@ def range_view(query: str) -> dict:
         seats.append(Seat(name, range_key(index, size), index, stacks.get(name, begin), reads.get(name, UNKNOWN)))
 
     def effective(t: Table, actor: Seat) -> float:
-        """판을 시작할 때(앤티 전) 내 스택과, 폴드하지 않은 상대 중 가장 큰 스택 가운데 작은 쪽."""
-        others = [s.stack for s in seats if s is not actor and s.name not in t.folded]
+        """판을 시작할 때(앤티 전) 내 스택과 상대 스택 가운데 작은 쪽.
+
+        레이즈를 받을 때는 팟에 들어온 상대(폴드하지 않은 레이저·콜러) 가운데 가장 큰 스택과 비교한다.
+        15BB 오프너를 50BB가 받으면 유효 스택은 15다(뒤에 남은 깊은 스택은 비교하지 않는다).
+        아직 레이즈가 없으면(오픈·림프) 폴드하지 않은 모든 상대 가운데 가장 큰 스택과 비교한다.
+        """
+        if t.raisers and t.raisers[-1] != actor.name:
+            involved = set(t.raisers) | set(t.callers or [])
+            others = [s.stack for s in seats if s is not actor and s.name not in t.folded and s.name in involved]
+        else:
+            others = [s.stack for s in seats if s is not actor and s.name not in t.folded]
         return min(actor.stack, max(others, default=actor.stack))
 
     def depth_of(t: Table, actor: Seat) -> str:
         return stack_depth(BASELINE, effective(t, actor))
 
-    table = deal(seats, ante, sizing, pay)
+    table = deal(seats, ante, sizing, pay, field, weight)
     ante_total = table.pot - sum(table.bets.values())
     line = [x for x in params.get("line", "").split(",") if x]
     history, actor, end = play(table, line, depth_of)
@@ -874,12 +954,13 @@ def range_view(query: str) -> dict:
         "groups": [{"name": k, "label": v[0]} for k, v in GROUPS.items()] + [{"name": "BASELINE", "label": "기준(균형)"}],
         "size": size, "start": start, "brand": brand, "game": game, "level": level, "brands": brand_list(),
         # ICM: 총 엔트리, 등수별 상금(바인권 매수), 판을 시작할 때 스택으로 본 자리별 상금 기댓값
-        "icm": {"entries": entries, "payouts": list(pay),
-                "shares": dict(zip([s.name for s in seats], (round(v, 2) for v in icm([s.stack for s in seats], list(pay)))))}
+        "icm": {"entries": entries, "payouts": list(pay), "left": len(seats) + len(field), "weight": weight,
+                "shares": dict(zip([s.name for s in seats], (round(v, 2) for v in icm([s.stack for s in seats] + list(field), list(pay)))))}
         if pay else None,
         "line": [h["token"] for h in history], "history": history, "end": end, "pot": table.pot,
         "actor": actor.name if actor else None,
-        "seats": [{"name": s.name, "seat": s.index + 1, "stack": s.stack, "early": bool(early) and s.name not in late,
+        "seats": [{"name": s.name, "seat": s.index + 1, "stack": s.stack, "left": round(table.total[s.name] - table.bets[s.name], 1),  # left: 뒤에 남은 칩
+                   "early": bool(early) and s.name not in late,
                    "read": s.read.name, "label": s.read.label, "bet": table.bets[s.name],
                    "folded": s.name in table.folded, "allin": table.bets[s.name] >= table.total[s.name],
                    "button": s.key in ("BTN", "BTN/SB")} for s in seats],
@@ -905,7 +986,8 @@ def range_view(query: str) -> dict:
     value_combos, bluff_combos = share(0, False), share(0, True)
     # 레인지 유형: 이 자리가 지금 들고 있는 레인지를 차트의 핸드 강도 순서(ORDER)로 세운다.
     # (상대 레인지 대비 에퀴티로 세우면 A5s 같은 블러프가 스몰 페어·수딧 커넥터보다 위에 와 보통 쓰는 분류와 어긋난다)
-    whole = {h: combos(h) * w for h, w in line_ranges(seats, ante, result["line"], depth_of, sizing, pay)[actor.name].items()}
+    own = line_ranges(seats, ante, result["line"], depth_of, sizing, pay, field, weight)[actor.name]  # 핸드 → 비중(이 줄에서 남은 레인지)
+    whole = {h: combos(h) * w for h, w in own.items()}
     strength = {h: -i for i, h in enumerate(ORDER)}
     bluff_share = round(100 * bluff_combos / (value_combos + bluff_combos)) if bluff_combos else 0
     shape = shape_text(strategy, whole, strength, raise_option["label"].split(" ")[0] if raise_option else "레이즈",
@@ -923,6 +1005,7 @@ def range_view(query: str) -> dict:
         "ev": {h: round(ev, 2) for h, ev in evs.items()},  # 블러프 후보(밸류·콜이 아닌 핸드)의 레이즈 EV(BB)
         "raise_pct": round(share(0) / 13.26), "call_pct": round(share(1) / 13.26),
         "shape": shape, "bluff_share": bluff_share,
+        "actor_range": {h: round(w, 3) for h, w in own.items() if w > 0.001},  # 차례인 자리가 지금 들고 있을 레인지
         "notes": notes, "details": details,
     })
     return result
@@ -974,12 +1057,46 @@ def game_list(brand: dict) -> list[dict]:
 def postflop_width(seat: Seat, depth: str) -> float:
     """포스트플랍에서 계속하는 폭의 읽음 배율: 프리플랍 디펜스(BB가 CO 오픈을 받을 때) 폭으로 가늠한다(가정)."""
     sub = vs_open_key("CO", "BB")
+    depth = "short" if depth == PUSH else depth  # 푸시폴드 구간엔 디펜스 표 배율이 없어 가장 얕은 표 구간으로 본다
     return clamp(ratio(seat.read, [("vs_open.raise", sub), ("vs_open.call", sub)], depth))
+
+
+MAX_PRESSURE = 4.0  # ICM 리스크 프리미엄의 상한(남은 칩이 아주 작을 때 비율이 튀지 않게)
+
+
+def icm_pressure(t: Table):
+    """포스트플랍 ICM 리스크 프리미엄 함수 bubble(p, me, opp).
+
+    me와 opp가 남은 칩(작은 쪽)을 걸고 지금 팟을 다툰다고 보고, 폴드했을 때보다 이겨서 얻는 칩 하나의 상금 가치와
+    져서 잃는 칩 하나의 상금 가치를 비교한다(잃는 쪽 ÷ 얻는 쪽). 칩 EV면 1, 버블에서는 1보다 크다.
+    폴드한 자리의 스택과 다른 테이블 스택(t.field)도 ICM에 넣는다. 리엔트리 비중(t.icm_weight)은 worth가 섞는다.
+    """
+    rest = {s.name: t.total[s.name] - t.bets[s.name] for s in t.seats}  # 프리플랍이 끝난 뒤 남은 칩(폴드한 자리 포함)
+    memo = {}
+
+    def bubble(p, me: str, opp: str) -> float:
+        x = min(p.left[me], p.left[opp])
+        if x <= 0:
+            return 1.0
+        base = rest | p.left
+        key = (me, opp, round(p.pot, 1), tuple(round(base[s.name], 1) for s in t.seats))
+        if key not in memo:
+            def value(changes):
+                st = base | changes
+                return worth(t, [st[s.name] for s in t.seats], me, False)
+            fold = value({opp: base[opp] + p.pot})
+            win = value({me: base[me] + p.pot + x, opp: base[opp] - x})
+            lose = value({me: base[me] - x, opp: base[opp] + p.pot + x})
+            gain, loss = (win - fold) / (p.pot + x), (fold - lose) / x
+            memo[key] = min(MAX_PRESSURE, max(1.0, loss / gain)) if gain > 0 else MAX_PRESSURE
+        return memo[key]
+
+    return bubble
 
 
 def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth_of, sizing) -> dict:
     """프리플랍이 끝난 뒤: 포스트플랍 액션을 따라가 남은 레인지, 보드 분석, 차례인 자리의 전략."""
-    ranges = line_ranges(seats, ante, result["line"], depth_of, sizing, table.payouts)
+    ranges = line_ranges(seats, ante, result["line"], depth_of, sizing, table.payouts, table.field, table.icm_weight)
     names = [s.name for s in alive]
     # 숫자를 아는 카드까지 진행한다. 무늬를 모르는 칸은 레인보우로 채워 계산한다(가정). 정한 콤보의 카드는 피한다.
     exact = next((i for i, x in enumerate(slots) if x[0] == "?"), len(slots))
@@ -994,7 +1111,8 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
     start = Post(names, {s.name: round(table.total[s.name] - table.bets[s.name], 1) for s in alive}, table.pot)
     widths = {s.name: postflop_width(s, depth_of(table, s)) for s in alive}
     tokens = [x for x in params.get("post", "").split(",") if x]
-    p, history, actor, end, public = replay(start, tokens, board, exact, {n: ranges[n] for n in names}, held, widths)
+    bubble = icm_pressure(table) if table.payouts else None
+    p, history, actor, end, public = replay(start, tokens, board, exact, {n: ranges[n] for n in names}, held, widths, bubble)
     exact_ranges = {n: held.get(n) or public[n] for n in p.alive()}  # 계산용(콤보 키 그대로)
     shown = {n: {h: round(w, 3) for h, w in class_view(r).items() if w > 0.001} for n, r in exact_ranges.items()}  # 표 칸(클래스)
     focus = params.get("focus") if params.get("focus") in shown else p.alive()[0]
@@ -1005,6 +1123,7 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
         seat["folded"] = seat["folded"] or seat["name"] in p.folded
         if seat["name"] in p.left:
             seat["allin"] = p.left[seat["name"]] <= 0
+            seat["left"] = round(p.left[seat["name"]], 1)
     # 다음 스트리트 카드를 기다리면, 정확히 골라야 하는 보드 칸 번호(트리에서 바로 고르게)
     waiting = actor is None and len(p.alive()) > 1 and "쇼다운" not in end
     need = list(range(0 if p.street == 0 else 2 + p.street, 3 + p.street)) if waiting and exact < 3 + p.street else []  # 그 스트리트 칸 전부
@@ -1017,18 +1136,33 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
     if not actor:
         return out
     acts = post_options(p, actor)
-    results = post_node(p, actor, board, public, held, widths, sizes_of(p, actor))
+    results = post_node(p, actor, board, public, held, widths, sizes_of(p, actor), bubble)
+    icm_notes = []
+    if bubble:  # 해설: 가장 무거운 상대와 맞설 때 잃는 칩이 얻는 칩보다 몇 배 무거운지
+        b, who = max((bubble(p, actor, n), n) for n in p.alive() if n != actor)
+        if b > 1.05:
+                icm_notes.append(f"ICM 리스크 프리미엄 ×{b:.2f} ({who}와 맞설 때 잃는 칩이 얻는 칩보다 {b:.2f}배 무겁다)")
     # 추천 크기: 총 EV가 가장 큰 크기. 어느 크기에서도 벳·레이즈하는 핸드가 없으면 추천하지 않는다.
     # 한 스트리트만 보는 계산은 뒤 스트리트의 가치를 빼먹어 올인을 과대평가하므로, SPR이 JAM_SPR보다 크면 올인은 추천에서 뺀다.
+    # 오버벳도 같은 까닭(뒤 스트리트의 가치·임플라이드 오즈를 빼먹어 지금 크게 거는 쪽이 부풀려진다)으로, 벳 레인지가 폴러라이즈드일
+    # 때만 추천한다. 머지드·리니어 레인지로 오버벳하는 건 일반적인 라인이 아니다
     mine = p.bets.get(actor, 0.0)
     deep = p.left[actor] > JAM_SPR * p.pot
-    allowed = {o["to"] for o in acts if o["kind"] == "aggr" and not (deep and o["to"] - mine >= p.left[actor])}
+    own = class_view(held.get(actor) or public[actor])
+    weights = {h: combos(h) * own.get(h, 0) for h in own}
+
+    def polar(to):
+        r = results[to]
+        active = {h: weights.get(h, 0) * sum(f) for h, f in r["strategy"].items()}
+        return range_shape({h: weights.get(h, 0) * f[0] for h, f in r["strategy"].items()}, active, r["equity"]) == "폴러라이즈드"
+
+    allowed = {o["to"] for o in acts if o["kind"] == "aggr" and not (deep and o["to"] - mine >= p.left[actor])
+               and not ((o.get("pct") or 0) > OVERBET and o["to"] in results and not polar(o["to"]))}
     attacking = {k: r for k, r in results.items() if k in allowed and any(f[0] for f in r["strategy"].values())}
     recommended = max(attacking or results, key=lambda k: results[k]["total"])
     by_token = {o["token"]: o for o in acts if o["kind"] == "aggr"}
     view = by_token.get(params.get("view", ""), {}).get("to", recommended)
     chosen = results.get(view, results[recommended])
-    own = class_view(held.get(actor) or public[actor])
     weights = {h: combos(h) * own.get(h, 0) for h in chosen["strategy"]}
     total = sum(weights.values()) or 1
     aggr_pct = sum(weights[h] * f[0] for h, f in chosen["strategy"].items()) / total
@@ -1043,7 +1177,8 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
         "view": view_option["token"] if view_option else None,
         "strategy": {h: {"raise": f[0], "call": f[1], "bluff": h in chosen["bluff"]} for h, f in chosen["strategy"].items()},
         "post_ev": {h: list(v) for h, v in chosen["ev"].items()},
-        "bet_sizes": [{"token": o["token"], "label": o["label"] + ("" if o["to"] in allowed else " (SPR>3, 추천 제외)"),
+        "bet_sizes": [{"token": o["token"], "label": o["label"] + ("" if o["to"] in allowed else " (오버벳: 폴러라이즈드 아님, 추천 제외)"
+                                                               if (o.get("pct") or 0) > OVERBET else " (SPR>3, 추천 제외)"),
                        "ev": round(results[o["to"]]["total"], 2),
                    "best": o["to"] == recommended and bool(attacking)} for o in acts if o["kind"] == "aggr" and o["to"] in results],
         "raise_pct": round(100 * aggr_pct), "call_pct": round(100 * pass_pct),
@@ -1051,6 +1186,6 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
         "shape": shape_text(chosen["strategy"], weights, chosen["equity"],
                             view_option["label"].split(" ")[0] if view_option else "벳", passive["label"].split(" ")[0],
                             round(100 * bluff_pct / aggr_pct) if aggr_pct else 0),
-        "notes": [], "details": [],
+        "notes": icm_notes, "details": [],
     })
     return out

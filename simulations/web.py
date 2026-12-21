@@ -21,12 +21,13 @@ from bots.styles import LABELS, MAJOR_LABELS
 from simulations.cash import run_cash
 from simulations.hand import CHIP_UNIT, record_path
 from simulations.human import HumanPlayer, blinds_text, dead_small_blind, position
-from simulations import reviews
+from simulations import quiz, reviews
 from simulations.range_table import range_view
 from simulations.tournament import load_structure, make_bots, run_tournament
 
 PAGE = Path(__file__).with_name("web.html")
 RANGES_PAGE = Path(__file__).with_name("ranges.html")
+QUIZ_PAGE = Path(__file__).with_name("quiz.html")
 
 
 class Hub:
@@ -145,6 +146,10 @@ def serve(hub: Hub, port: int) -> ThreadingHTTPServer:
                 self._send(json.dumps(range_view(url.query), ensure_ascii=False).encode(), "application/json; charset=utf-8")
             elif url.path == "/ranges":
                 self._send(RANGES_PAGE.read_bytes(), "text/html; charset=utf-8")
+            elif url.path == "/quiz":
+                self._send(QUIZ_PAGE.read_bytes(), "text/html; charset=utf-8")
+            elif url.path == "/quiz/spot.json":  # 무작위 스팟 문제 하나(정답 포함, 페이지가 답한 뒤에 보인다)
+                self._json(quiz.make_spot())
             elif url.path == "/reviews.json":  # 저장한 핸드 리뷰 목록
                 self._json(reviews.listing())
             elif url.path == "/review.json":  # 리뷰 하나(없으면 null)
@@ -159,6 +164,10 @@ def serve(hub: Hub, port: int) -> ThreadingHTTPServer:
 
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/quiz/hand/act":  # 이어 풀기: 내 액션을 넣고 다음 결정(또는 핸드 끝)까지
+                return self._json(quiz.hand_act(data["state"], data["token"]))
+            if self.path == "/quiz/save":  # 푼 문제를 저장(사용자가 저장을 누를 때만)
+                return self._json({"saved": quiz.save(data)})
             if self.path == "/review":  # 핸드 리뷰 저장(id가 있으면 덮어쓰기)
                 return self._json(reviews.save(data))
             if self.path == "/review/delete":
