@@ -39,6 +39,9 @@
   .options button { font-size: 14px; padding: 6px 14px; }
   .options button.fold { background: #3a4552; } .options button.passive { background: var(--call); } .options button.aggr { background: var(--raise); }
   .options button.on { outline: 3px solid #fff; outline-offset: 1px; }
+  /* 제출 뒤: 보기마다 모델 빈도, 정답(가장 많이 하는 액션·추천 크기)은 금색 테두리 */
+  .options button:disabled.answer { opacity: 1; box-shadow: 0 0 0 3px var(--accent); }
+  .options button small { display: block; font-size: 11px; font-weight: 400; opacity: .9; }
   .cards { display: inline-flex; gap: 3px; vertical-align: middle; }
   .card { display: inline-flex; align-items: center; justify-content: center; height: 24px; min-width: 24px; padding: 0 4px; border-radius: 4px;
           background: #f4f1ea; color: #111; font-weight: 700; font-size: 14px; line-height: 1; }
@@ -102,6 +105,8 @@ function el(tag, props = {}, ...children) {
 function card(c) { return el("span", { className: "card" + ("hd".includes(c[1]) ? " red" : "") }, c[0] + SUIT[c[1]]); }
 function cards(list) { return el("span", { className: "cards" }, ...list.map(card)); }
 const pct = x => `${Math.round(100 * x)}%`;
+// "벳 100% 18"의 100%는 팟 대비 크기다. 빈도(%)와 헷갈리지 않게 "벳 18 (팟 100%)"로 보인다
+const sized = label => label.replace(/^(벳|레이즈) (\d+)% ([\d.]+)$/, "$1 $3 (팟 $2%)");
 
 function loading(text) {
   spot = null; choice = null; picked = new Set(); graded = null;
@@ -156,9 +161,9 @@ function chosen() { return spot.choices.find(c => c.token === choice); }
 function renderEnd() {
   // 핸드 요약: 결정마다 고른 액션·채점·모델이 가장 많이 고르는 액션
   const word = { fold: "폴드", passive: "체크·콜", aggr: "벳·레이즈" };
-  const rows = log.map(d => el("tr", {}, el("td", {}, d.street), el("td", {}, d.choice),
-    el("td", { className: d.grade.action }, GRADE[d.grade.action] + (d.grade.size === false ? " · 사이즈 다름" : "")),
-    el("td", { className: "muted" }, `모델: ${word[d.best]} ${pct(d.freq[d.best])}` + (d.best === "aggr" && d.size ? ` (${d.size})` : "")),
+  const rows = log.map(d => el("tr", {}, el("td", {}, d.street), el("td", {}, sized(d.choice)),
+    el("td", { className: d.grade.action }, GRADE[d.grade.action] + (d.grade.size === false ? " · 크기 다름" : "")),
+    el("td", { className: "muted" }, `모델: ${d.best === "aggr" && d.size ? sized(d.size) : word[d.best]} 빈도 ${pct(d.freq[d.best])}`),
     el("td", { className: "muted" }, `설명 ${d.grade.right}/${d.grade.statements.length}`)));
   document.getElementById("options").replaceChildren(el("span", { className: "muted" }, "핸드가 끝났습니다"));
   document.getElementById("ask").replaceChildren(
@@ -195,7 +200,7 @@ function renderTable() {
 function renderLine() {
   // 지나온 액션: 레인지 표의 트리처럼 칩으로 잇고, 스트리트가 바뀌는 곳에 이름을 붙인다
   const step = h => [el("span", { className: "arrow" }, "›"),
-    el("span", { className: "step" + (h.token === "f" ? " fold" : "rab".includes(h.token[0]) ? " raise" : "") }, `${h.seat} ${h.label}`)];
+    el("span", { className: "step" + (h.token === "f" ? " fold" : "rab".includes(h.token[0]) ? " raise" : "") }, `${h.seat} ${sized(h.label)}`)];
   const post = spot.post_history;
   document.getElementById("line").replaceChildren(el("span", { className: "street-mark" }, "프리플랍"),
     ...(spot.history.length ? spot.history.flatMap(step) : [el("span", { className: "muted" }, " (처음)")]),
@@ -207,8 +212,14 @@ function renderLine() {
 function renderAsk() {
   const done = !!graded;
   document.getElementById("options").replaceChildren(el("span", { className: "muted" }, `${spot.hero}:`),
-    ...spot.choices.map(c => el("button", { className: c.key + (choice === c.token ? " on" : ""), disabled: done,
-                                            onclick: () => { choice = c.token; renderAsk(); } }, c.label)));
+    ...spot.choices.map(c => {
+      // 제출 뒤 정답 표시: 벳·레이즈 빈도는 추천 크기 버튼에만, 체크·콜·폴드는 각자. 가장 많이 하는 액션이 정답
+      const a = graded && spot.answer, shows = a && (c.key !== "aggr" || c.token === (a.size_token || spot.choices.find(x => x.key === "aggr").token));
+      const answer = shows && c.key === a.best;
+      return el("button", { className: c.key + (choice === c.token ? " on" : "") + (answer ? " answer" : ""), disabled: done,
+                            onclick: () => { choice = c.token; renderAsk(); } },
+                sized(c.label), ...(shows ? [el("small", {}, (answer ? "★ 정답 · " : "") + `빈도 ${pct(a.freq[c.key] || 0)}`)] : []));
+    }));
   const statements = spot.statements.flatMap((x, i) => {
     const box = el("input", { type: "checkbox", checked: picked.has(i), disabled: done,
                               onchange: () => { box.checked ? picked.add(i) : picked.delete(i); } });
@@ -240,20 +251,23 @@ function submit() {
 }
 
 function renderResult() {
-  const a = spot.answer, word = { fold: "폴드", passive: spot.choices.find(c => c.key === "passive").label, aggr: spot.board.length ? "벳·레이즈" : "레이즈" };
-  const freqs = Object.keys(a.freq).map(k => `${word[k]} ${pct(a.freq[k])}`).join(" · ");
+  // 벳·레이즈는 추천 크기로 적는다(크기가 없으면 "벳·레이즈"). 빈도는 "빈도 N%"로 따로 적어 크기의 %와 섞이지 않게 한다
+  const aggr = a => a.size ? sized(a.size) : spot.board.length ? "벳·레이즈" : "레이즈";
+  const a = spot.answer, word = { fold: "폴드", passive: spot.choices.find(c => c.key === "passive").label, aggr: aggr(a) };
+  const freqs = Object.keys(a.freq).map(k => `${word[k]} 빈도 ${pct(a.freq[k])}`).join(" · ");
   const c = chosen(), ev = a.size_ev || {};
-  const sizeText = graded.size === null ? null : graded.size ? `사이즈: ${c.label} — 추천 사이즈입니다`
-    : `사이즈: ${c.label} — 추천은 ${a.size}` + (ev[c.token] != null && ev[a.size_token] != null ? ` (평균 EV ${ev[c.token]} vs ${ev[a.size_token]}BB)` : "");
+  const sizeText = graded.size === null ? null : graded.size ? `크기: ${sized(c.label)} — 추천 크기입니다`
+    : `크기: ${sized(c.label)} — 추천은 ${sized(a.size)}` + (ev[c.token] != null && ev[a.size_token] != null ? ` (레인지 평균 EV ${ev[c.token]} vs ${ev[a.size_token]}BB)` : "");
   const box = document.getElementById("result");
   box.hidden = false;
   box.replaceChildren(
-    el("p", {}, el("b", { className: graded.action }, GRADE[graded.action]), ` — 고른 액션: ${c.label} · 모델 빈도: ${freqs}`),
+    el("p", {}, el("b", { className: graded.action }, GRADE[graded.action]), ` — 고른 액션: ${sized(c.label)} (빈도 ${pct(a.freq[c.key] || 0)}) · 정답: ${word[a.best]} (빈도 ${pct(a.freq[a.best])})`),
+    el("p", {}, `모델 빈도: ${freqs}`),
     ...(sizeText ? [el("p", { className: graded.size ? "good" : "ok" }, sizeText)] : []),
     el("p", {}, stackText()),
     el("p", {}, tournamentText()),
     el("p", {}, `설명 ${graded.right} / ${spot.statements.length}개 맞힘`),
-    ...(a.size ? [el("p", {}, `추천 크기: ${a.size}`)] : []),
+    ...(a.size ? [el("p", {}, `추천 크기: ${sized(a.size)}`)] : []),
     ...(a.shape ? [el("p", {}, `레인지 모양: ${a.shape}` + (a.raise_pct != null ? ` (공격 ${a.raise_pct}% · 수동 ${a.call_pct}%)` : ""))] : []),
     ...(a.category ? [el("p", {}, `내 핸드: ${a.category} · 보드: ${a.texture.join(", ")}`)] : []),
     ...(a.ev ? [el("p", {}, Array.isArray(a.ev) ? `EV: 공격 ${a.ev[0] ?? "-"} · 수동 ${a.ev[1]}BB` : `레이즈 EV ${a.ev}BB`)] : []),
