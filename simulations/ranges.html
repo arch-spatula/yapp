@@ -290,7 +290,7 @@ function renderTree() {
     return [Object.assign(document.createElement("span"), { className: "arrow", textContent: "›" }), b];
   };
   const post = data.post_history || [];
-  line.replaceChildren(button("처음", false, () => { pick.holds = {}; go([]); })  /* 처음으로 가면 모든 자리의 핸드도 지운다 */, ...data.history.flatMap((h, i) => chip(h, () => go(data.line.slice(0, i)))),
+  line.replaceChildren(button("처음", false, () => { pick.holds = {}; pick.board = ["", "", "", "", ""]; go([]); })  /* 처음으로 가면 모든 자리의 핸드와 보드도 지운다 */, ...data.history.flatMap((h, i) => chip(h, () => go(data.line.slice(0, i)))),
     ...post.flatMap((h, i) => [...(i === 0 || post[i - 1].street !== h.street  // 스트리트가 바뀌는 곳에 이름을 붙인다
       ? [Object.assign(document.createElement("span"), { className: "street-mark", textContent: h.street })] : []),
       ...chip(h, () => goPost(data.post.slice(0, i)))]));
