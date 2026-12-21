@@ -268,7 +268,7 @@ function tournamentText() {
   const unit = c.structure.startsWith("헤즈업") ? "매" : "바이인";
   return `토너먼트: ${c.structure} · 엔트리 ${c.entries} · ${c.phase} · 남은 ${c.left}명(다른 테이블 ${c.left - spot.size}명) · `
     + `상금(${unit}) ${pay.join(" / ")} · ICM 비중 ${c.weight}` + (c.weight < 1 ? " (리엔트리 가능: 칩 EV와 섞음)" : "")
-    + " · ICM은 올인 결정(푸시·올인 콜)에만 반영됩니다";
+    + " · ICM은 프리플랍 올인과 포스트플랍 콜·벳(리스크 프리미엄)에 반영됩니다";
 }
 
 function stackText() {

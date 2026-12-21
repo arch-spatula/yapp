@@ -343,8 +343,10 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
             conts.append(continuing(theirs, strength, keep) if keep > 0 else None)
         return conts, fold_all, added, max(odds_all, default=0.0)
 
-    def pick(cs, hands, passive, to, answer):
-        """cs의 클래스마다 벳·레이즈 EV와 전략(블러프는 팟 오즈만큼까지, EV 큰 순서)."""
+    def pick(cs, hands, passive, to, answer, allowed=None):
+        """cs의 클래스마다 벳·레이즈 EV와 전략(블러프는 팟 오즈만큼까지, EV 큰 순서).
+        allowed가 있으면 블러프 빈도를 레인지 전체에서 정한 값(클래스마다)으로 쓴다: 핸드 하나만 들고 계산할 때
+        블러프 몫은 그 핸드가 아니라 상대가 보는 레인지 전체의 밸류 벳에서 나오기 때문이다."""
         conts, fold_all, added, ratio = answer
         risk = min(to, my_bet + my_left) - my_bet
         combos = {h: sum(1 for x, _, _ in cs if x == h) for h in hands}
@@ -362,6 +364,12 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
         freq = {h: raw[h] for h in value}
         budget = ratio / (1 - ratio) * sum(combos[h] * freq[h] for h in value) if ratio < 1 else 0.0  # 블러프 / (밸류 + 블러프) ≤ ratio
         bluff = set()
+        if allowed is not None:
+            budget = 0.0
+            for h in hands:
+                if called[h] < 0.5 and allowed.get(h, 0.0) > 0:
+                    freq[h] = min(raw[h], allowed[h])
+                    bluff.add(h)
         for h in sorted((h for h in hands if called[h] < 0.5), key=lambda h: aggr[h] - base[h], reverse=True):
             if budget <= 0 or raw[h] < 0.05:
                 break
@@ -389,7 +397,12 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
             if not narrowed:
                 break
             bet_range = narrowed
-        results[to] = pick(mine_c, hands, passive, to, respond(to, bet_range))
+        answer = respond(to, bet_range)
+        allowed = None
+        if mine != public:  # 핸드를 정했으면 블러프 몫은 레인지 전체 기준
+            whole = pick(public_c, pub_hands, pub_passive, to, answer)
+            allowed = {h: whole["strategy"][h][0] for h in whole["bluff"]}
+        results[to] = pick(mine_c, hands, passive, to, answer, allowed)
     if not sizes:  # 벳·레이즈를 할 수 없으면(상대가 모두 올인) 수동만
         strategy = {h: (0.0, 1.0 if (passive[h] > 0 or not facing) else 0.0) for h in hands}
         combos = {h: sum(1 for x, _, _ in mine_c if x == h) for h in hands}  # pick() 안의 combos와 같은 셈(여기서는 직접 센다)

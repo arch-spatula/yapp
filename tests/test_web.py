@@ -144,6 +144,16 @@ class RangeViewTest(unittest.TestCase):
         k9 = [range_view(line + extra + "&post=b5.5&hold=BTN:Ks9c")["strategy"]["K9o"]["call"] for extra in ("", icm + "1")]
         self.assertLess(k9[1], k9[0])
 
+    def test_held_hand_keeps_its_bluff_share(self):
+        # BTN 오픈·BB 콜, 플랍 체크-체크, 턴 Q♠(4♥J♣9♥). BB T♥7♥(오픈엔드 + 플러시 드로우)는 레인지 전체에선 블러프 벳.
+        # 핸드 하나만 들고 계산해도 블러프 몫은 레인지 전체의 밸류 벳에서 나오므로 같은 크기에서 벳해야 한다(예전엔 0%)
+        q = "size=6&start=37&stack=BTN:18&stack=BB:50&line=f,f,f,r,f,c&board=4h,Jc,9h,Qs&post=x,x"
+        whole = range_view(q)
+        held = range_view(q + f"&hold=BB:Th7h&view={whole['view']}")
+        self.assertTrue(whole["strategy"]["T7s"]["bluff"])
+        self.assertTrue(held["strategy"]["T7s"]["bluff"])
+        self.assertAlmostEqual(held["strategy"]["T7s"]["raise"], whole["strategy"]["T7s"]["raise"], delta=0.15)
+
     def test_sampled_icm_is_close_to_exact(self):
         from simulations import icm
         stacks, pay = [12, 30, 45, 8, 25, 60, 19, 33, 27], [30, 20, 12, 8]

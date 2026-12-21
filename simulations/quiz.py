@@ -188,9 +188,11 @@ def hero_spot(rng, base, line, board, post, data, combo: str | None = None) -> d
                    for h, w in own_range(data).items()}
         hand = draw(rng, weights)
         combo = "".join(rng.choice(combos_of(hand, set(board))))
-    final = range_view(query(base, line, board, post, (actor, combo)))
+    # 포스트플랍은 레인지 전체가 쓰는 크기(레인지 표와 같은 크기)에서 내 핸드의 빈도를 본다
+    q = query(base, line, board, post, (actor, combo)) + (f"&view={data['view']}" if data.get("view") else "")
+    final = range_view(q)
     cls = combo_class(combo)
-    return {"query": query(base, line, board, post, (actor, combo)), "hero": actor, "combo": combo, "class": cls, "context": base["info"],
+    return {"query": q, "hero": actor, "combo": combo, "class": cls, "context": base["info"],
             "board": board, **view_of(final), **answer_of(rng, final, cls, combo, board, data)}
 
 
@@ -220,8 +222,8 @@ def answer_of(rng: random.Random, data: dict, cls: str, combo: str, board: list,
     choices = [{"token": o["token"], "key": kind_of(o["token"]), "label": o["label"]} for o in data["options"]]
     best = max(freq, key=freq.get)
     shown = pick_statements(rng, statements(data, cls, combo, board, best, f))
-    sizes = data.get("bet_sizes") or []
-    # 추천 크기: 포스트플랍은 평균 EV가 가장 큰 크기(★, 벳하는 핸드가 있을 때), 프리플랍은 모델의 레이즈 크기
+    sizes = open_data.get("bet_sizes") or []  # 크기는 레인지 전체 기준(핸드 하나로 고르면 레인지마다 크기가 갈린다)
+    # 추천 크기: 포스트플랍은 레인지 평균 EV가 가장 큰 크기(★, 벳하는 핸드가 있을 때), 프리플랍은 모델의 레이즈 크기
     recommended = next((z["label"] for z in sizes if z["best"]), None) if data.get("street") else data["raise_label"]
     if data.get("street"):
         size_token = next((z["token"] for z in sizes if z["best"]), None)
@@ -232,7 +234,7 @@ def answer_of(rng: random.Random, data: dict, cls: str, combo: str, board: list,
         "choices": choices,
         "statements": [{"group": g, "text": t, "truth": ok} for g, t, ok in shown],
         "answer": {"freq": {k: round(v, 2) for k, v in freq.items()}, "best": best, "size": recommended,
-                   "size_token": size_token, "size_ev": {z["token"]: z["ev"] for z in sizes},  # 사이즈별 평균 EV(포스트플랍)
+                   "size_token": size_token, "size_ev": {z["token"]: z["ev"] for z in sizes},  # 사이즈별 레인지 평균 EV(포스트플랍)
                    "effective": data.get("effective"),
                    "shape": data.get("shape", ""), "raise_pct": data.get("raise_pct"), "call_pct": data.get("call_pct"),
                    "ev": ev, "notes": data.get("notes", []),
