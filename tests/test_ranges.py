@@ -57,7 +57,7 @@ class RangeDataTest(unittest.TestCase):
             for key in RANGE_SCALES:
                 table_name = key.split(".")[0]
                 subs = {"open": list(RANGES["open"]), "squeeze": list(RANGES["squeeze"]),
-                        "vs_3bet": list(RANGES["vs_3bet"]),
+                        "vs_3bet": list(RANGES["vs_3bet"]), "tree": list(RANGES["tree"]), "reshove": list(RANGES["reshove"]),
                         "vs_open": [f"{o}.{m}" for o, t in RANGES["vs_open"].items() for m in t]}.get(table_name, [""])
                 for sub in subs:
                     style_range(style, key, sub)

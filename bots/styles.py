@@ -46,6 +46,27 @@ BLIND_CALL_FLOOR = 0.7
 # 가격보다 SHOVE_BUST_EDGE만큼 모자란 핸드도 콜하고(라이브의 "잘라내기"), 버블에서도 사리지 않는다.
 SHOVE_COVER = 3
 SHOVE_BUST_EDGE = 0.04
+# 숙련된 성향(savvy > 0)이 섞는 레귤러의 플레이(가정값). 확률은 savvy를 곱해서 쓴다.
+# 프리플랍
+POLAR_3BET = 0.4  # 뒷자리 오픈에 [polar] 블러프 핸드로 3벳할 확률
+RESHOVE_BB = 25  # 유효스택이 이 BB 이하면 3벳 대신 올인한다([reshove] 레인지를 더한다)
+OVERCALL_DEPTH = 15  # 3벳에 콜러가 있을 때 남은 유효스택이 콜 금액의 이 배수 이상이면 [overcall] 핸드로 따라간다
+LIMP_SHOVE_BB = 15  # 유효스택이 이 BB 이하이고 앞이 모두 폴드했으면 프리미엄으로 가끔 림프했다가 레이즈가 오면 올인한다
+LIMP_TRAP = 0.3
+PREMIUMS = frozenset(parse("QQ+, AKs, AKo"))
+BUBBLE_BIG = 1.3  # 버블에서 테이블 2위보다 이 배수 이상 많으면 칩리더로 압박한다
+BUBBLE_PRESSURE = 0.5  # 칩리더의 오픈·3벳 배율에 더하는 비율
+BUBBLE_CAUTION = 0.3  # 나를 덮는 사람의 레이즈를 받은 버블의 미들 스택이 콜 배율에서 빼는 비율
+# 포스트플랍
+MULTIWAY_BLUFF = 0.5  # 상대가 한 명 늘 때마다 블러프·세미블러프 확률에 곱한다
+SEMI_RAISE = 0.5  # 벳을 받았을 때 드로우(아웃 8개 이상)로 레이즈할 확률(semi_bluff에 곱한다). 체크 뒤면 체크레이즈다
+GUTSHOT_SEMI = 0.5  # 체크로 넘어왔을 때 거트샷(아웃 4~7개)으로 베팅할 확률(semi_bluff에 곱한다)
+BARREL = 0.5  # 플랍에 베팅했고 턴에 겁나는 카드(오버카드, 플러시 가능)가 오면 에어로 다시 베팅할 확률
+MISSED_DRAW_BLUFF = 0.4  # 턴까지 드로우로 베팅했는데 리버에서 놓쳤으면 블러프할 확률
+DRY_TRAP = 0.3  # 헤즈업 마른 플랍(레인보우, 안 이어짐)에서 탑페어로 체크할 확률
+SET_TRAP = 0.4  # 같은 플랍에서 트립스 이상으로 체크(체크레이즈·턴 노림)할 확률
+DRY_BET, WET_BET = 1 / 3, 3 / 4  # 플랍 베팅 크기(팟 대비): 마른 보드는 작게, 젖은 보드는 크게
+OVERBET, OVERBET_CHANCE = 1.25, 0.3  # 리버에서 트립스 이상이나 블러프로 오버벳할 크기와 확률
 
 
 def blind_realization(hand: str, equity: float) -> float:
@@ -58,6 +79,20 @@ def blind_realization(hand: str, equity: float) -> float:
     else:
         kind = BLIND_REALIZE[2]
     return kind * equity / 0.5
+
+
+def dry_flop(board: list[str]) -> bool:
+    """플랍 세 장이 모두 무늬가 다르고 스트레이트로 이어지지 않는다(세 끝수가 다섯 칸 안에 들지 않는다)."""
+    values = sorted({RANK_ORDER.index(c[0]) for c in board[:3]})
+    return len({c[1] for c in board[:3]}) == 3 and not (len(values) == 3 and values[2] - values[0] <= 4)
+
+
+def scare_turn(board: list[str]) -> bool:
+    """턴 카드가 플랍보다 높거나, 같은 무늬 세 장을 만들어 플러시가 가능해졌다."""
+    turn = board[3]
+    over = RANK_ORDER.index(turn[0]) > max(RANK_ORDER.index(c[0]) for c in board[:3])
+    flush = sum(c[1] == turn[1] for c in board[:3]) == 2
+    return over or flush
 
 
 def chen_score(cards) -> int:
@@ -201,18 +236,21 @@ class Style:
     no_commit: float = 0  # 싸게 따라갈 수 있는(CRY_ODDS) 약한 패를 접을 확률
     short_fold: float = 0  # 숏스택(SHORT_BB)일 때 BB에서 레이즈에 콜할 패를 접을 확률
     deep_call: float = 0  # 딥스택(DEEP_BB)일 때 3벳 이상에 접어야 할 play_range 핸드로 콜할 확률
+    savvy: float = 0  # 숙련도(0~1): 레귤러의 고급 플레이를 얼마나 자주 섞는지(SAVVY 설명). 0이면 하지 않는다
 
 
 # 빈도(weight)는 레크리에이션 위주인 국내 펍 필드를 가정한 상대 비율이다.
 TAG = Style("TAG", "TAG", 14, bet_strength=1, call_strength=1, bluff=0.15, call_down=0.0, semi_bluff=0.5,
-            cbet=0.6, raise_donk=0.3)
+            cbet=0.6, raise_donk=0.3, savvy=0.6)
 LAG = Style("LAG", "LAG", 8, bet_strength=1, call_strength=1, bluff=0.35, call_down=0.1, semi_bluff=0.7,
-            open_scale=1.6, call_scale=1.3, raise_scale=1.8, push_scale=1.3, cbet=0.75, raise_donk=0.5)
+            open_scale=1.6, call_scale=1.3, raise_scale=1.8, push_scale=1.3, cbet=0.75, raise_donk=0.5,
+            savvy=0.8)
 STATION = Style("STATION", "콜링 스테이션", 14, bet_strength=2, call_strength=1, bluff=0.02, call_down=0.6,
                 semi_bluff=0.1, open_scale=0.2, call_scale=3.0, raise_scale=0.3, limp_scale=2.5,
                 cbet=0.1, vs_cbet=0.7, vs_raise=1)
 NIT = Style("NIT", "닛", 10, bet_strength=2, call_strength=2, bluff=0.03, call_down=0.0, semi_bluff=0.1,
-            open_scale=0.45, call_scale=0.4, raise_scale=0.5, push_scale=0.6, cbet=0.3, vs_raise=3)
+            open_scale=0.45, call_scale=0.4, raise_scale=0.5, push_scale=0.6, cbet=0.3, vs_raise=3,
+            savvy=0.3)
 # 아무 패로나 레이즈하고 끝없이 몰아붙인다 (VPIP 40%+, PFR 30%+, 3벳 12%+ 수준).
 MANIAC = Style("MANIAC", "매니악", 5, bet_strength=0, call_strength=1, bluff=0.7, call_down=0.3, bet_size=1.0,
                semi_bluff=0.9, open_scale=3.0, call_scale=2.5, raise_scale=4.0, push_scale=2.0,
@@ -224,7 +262,7 @@ TIGHT_PASSIVE = Style("TIGHT_PASSIVE", "타이트 패시브", 14, bet_strength=2
 # 오픈과 C벳은 공격적이지만 반격(3벳, 레이즈)을 받으면 강한 패가 아니면 접는다.
 GLASS_CANNON = Style("GLASS_CANNON", "유리대포", 8, bet_strength=1, call_strength=2, bluff=0.5, call_down=0.0,
                      semi_bluff=0.6, open_scale=1.6, call_scale=0.1, raise_scale=0.5, push_scale=0.8,
-                     cbet=0.85, vs_raise=4)
+                     cbet=0.85, vs_raise=4, savvy=0.5)
 # 림프와 콜이 많고 약한 패로도 따라가지만 끝까지 가지는 않는 약한 레크리에이션 플레이어.
 FISH = Style("FISH", "피쉬", 22, bet_strength=1, call_strength=1, bluff=0.1, call_down=0.3, bet_size=0.5,
              semi_bluff=0.2, open_scale=0.4, call_scale=2.0, raise_scale=0.4, limp_scale=1.8,
@@ -236,7 +274,7 @@ WHALE = Style("WHALE", "고래", 5, bet_strength=1, call_strength=0, bluff=0.3, 
 # 솔버 없이 흉내만 낸 근사다. 블러프·세미블러프와 방어 콜을 고르게 섞는다.
 BALANCED_REG = Style("BALANCED_REG", "균형형 레귤러(근사)", 1, bet_strength=1, call_strength=1, bluff=0.25,
                      call_down=0.3, semi_bluff=0.6, open_scale=1.2, call_scale=1.1, raise_scale=1.3,
-                     cbet=0.55, vs_cbet=0.35, raise_donk=0.3)
+                     cbet=0.55, vs_cbet=0.35, raise_donk=0.3, savvy=1.0)
 # 아래 둘은 홈게임용이다(빈도 0: 무작위 필드에는 나오지 않고 구조 파일의 상대 구성으로만 앉는다).
 # 홀덤을 처음 친다. 자리와 상관없이 그림 카드(A·K·Q·J) 한 장이나 포켓 페어면 림프·콜로 들어오고(57%),
 # 레이즈는 QQ+·AK로만 한다. 페어가 되면 끝까지 가고 드로우도 따라가며 블러프는 거의 없다.
@@ -357,6 +395,8 @@ RANGE_SCALES = {
     "vs_4bet.raise": ("raise_scale", False), "vs_4bet.call": ("call_scale", False),
     "short.push": ("push_scale", False), "short.call": ("push_scale", False),
     "limp.sb": ("open_scale", True), "short.push_sb": ("push_scale", False),
+    "tree.raise": ("raise_scale", False), "tree.call": ("call_scale", False),
+    "overcall.call": ("call_scale", False), "reshove": ("push_scale", False),
 }
 
 
@@ -494,6 +534,9 @@ class StyleBot:
         self.on_bubble = False
         self._seat = None  # 이번 판에서 내 자리(행동했을 때만 안다)
         self._check_raise = None  # 체크레이즈를 노리고 체크한 (판, 스트리트)
+        self._now = style  # 이번 결정에 쓰는 성향(버블 압박을 반영한다)
+        self._bet_streets: set[int] = set()  # 이번 판에 내가 베팅·레이즈한 포스트플랍 스트리트
+        self._drew = False  # 이번 판 턴에 드로우(아웃 8개 이상)가 있었다
 
     @property
     def playing(self) -> Style:
@@ -515,16 +558,47 @@ class StyleBot:
                 self.tilt_hands = TILT_HANDS
         self._seat = None
         self._check_raise = None
+        self._bet_streets = set()
+        self._drew = False
 
     def act(self, state: State) -> None:
         self._seat = state.actor_index
-        if state.street_index == 0:
+        self._now = self.playing
+        street, before = state.street_index, len(state.operations)
+        if street == 0:
             self._preflop(state)
         else:
             self._postflop(state)
+        if street and isinstance(state.operations[before], CompletionBettingOrRaisingTo):
+            self._bet_streets.add(street)  # 배럴·미스된 드로우 블러프 판단에 쓴다
 
     def _chance(self, probability: float) -> bool:
         return probability > 0 and self.rng.random() < probability
+
+    def _bet(self, state: State, street: int, polar: bool) -> float:
+        """베팅 크기. 숙련된 성향은 플랍에서 마른 보드는 작게·젖은 보드는 크게, 리버에서 강한 패나 블러프는 가끔 오버벳한다."""
+        s = self.playing
+        pot = state.total_pot_amount
+        if s.savvy:
+            if street == 1:
+                return pot * (DRY_BET if dry_flop([repr(c) for c in state.get_board_cards(0)]) else WET_BET)
+            if street == 3 and polar and self._chance(OVERBET_CHANCE * s.savvy):
+                return pot * OVERBET
+        return pot * s.bet_size
+
+    def _savvy_bluff(self, street: int, strength: int, outs: int, semi_bluff: float, opponents: int,
+                     cards: list[str]) -> bool:
+        """숙련된 성향의 계획된 블러프: 거트샷 세미블러프, 겁나는 턴 카드에 배럴, 리버에서 놓친 드로우로 블러프."""
+        s = self.playing
+        if not s.savvy or street > s.bluff_streets:
+            return False
+        multi = MULTIWAY_BLUFF ** (opponents - 1)
+        if 4 <= outs < 8 and self._chance(GUTSHOT_SEMI * semi_bluff):
+            return True
+        if street == 2 and strength == 0 and 1 in self._bet_streets and scare_turn(cards):
+            return self._chance(BARREL * s.savvy * multi)
+        return (street == 3 and strength == 0 and self._drew and 2 in self._bet_streets
+                and self._chance(MISSED_DRAW_BLUFF * s.savvy * multi))
 
     def _bluff_bet(self, state: State, bet: float) -> float:
         """블러프 크기. chip_bluff 확률로 팟과 상관없이 팟 이하에서 가장 큰 칩 1~3개를 낸다."""
@@ -552,7 +626,21 @@ class StyleBot:
             state.check_or_call()
 
     def _range(self, key: str, sub: str = "") -> frozenset[str]:
-        return style_range(self.playing, key, sub, self.on_bubble, self._depth)
+        return style_range(self._now, key, sub, self.on_bubble, self._depth)
+
+    def _bubble_style(self, state: State, player: int, raisers: list[int]) -> Style:
+        """버블에서 숙련된 성향의 압박: 테이블 칩리더는 오픈·3벳을 넓히고, 나를 덮는 사람의 레이즈를 받은 쪽은 콜을 좁힌다."""
+        s = self.playing
+        if not (self.on_bubble and s.savvy):
+            return s
+        totals = [st + b for st, b in zip(state.stacks, state.bets)]
+        mine, others = totals[player], sorted(totals[:player] + totals[player + 1:], reverse=True)
+        if mine >= BUBBLE_BIG * others[0]:
+            k = 1 + BUBBLE_PRESSURE * s.savvy
+            return replace(s, open_scale=s.open_scale * k, raise_scale=s.raise_scale * k)
+        if raisers and totals[raisers[-1]] >= mine:
+            return replace(s, call_scale=s.call_scale * (1 - BUBBLE_CAUTION * s.savvy))
+        return s
 
     def _shove_call(self, state: State, player: int, shover: int, hand: str) -> bool:
         """짧은 올인 하나를 받았을 때 콜할지: 팟오즈로 판단한다(SHOVE_COVER 설명)."""
@@ -591,14 +679,19 @@ class StyleBot:
         stack = state.stacks[player] + state.bets[player]
         top_bet = max(state.bets)
         raises, limpers, callers, _, raisers = _preflop_actions(state)
-        self._depth = stack_depth(s, effective_stack(state, player) / bb)
+        effective_bb = effective_stack(state, player) / bb
+        self._depth = stack_depth(s, effective_bb)
         pos = seat_position(state, player)
+        s = self._now = self._bubble_style(state, player, raisers)
 
         def raise_by(amount):
             self._raise_to(state, amount)
 
         steal = pos == "SB" and raises == limpers == 0  # 앞이 모두 폴드해 BB 한 명만 남았다(블라인드 대 블라인드)
-        if self._depth == PUSH:
+        if (s.savvy and raises == limpers == 0 and pos not in ("SB", "BB", "BTN/SB") and effective_bb <= LIMP_SHOVE_BB
+                and hand in PREMIUMS and self._chance(LIMP_TRAP * s.savvy)):
+            state.check_or_call()  # 림프 셔브: 프리미엄으로 림프했다가 레이즈가 오면 올인한다(푸시폴드·리쉬브 레인지가 받는다)
+        elif self._depth == PUSH:
             shover = _lone_shover(state)
             if shover is not None:
                 play = self._shove_call(state, player, shover, hand)
@@ -633,7 +726,12 @@ class StyleBot:
                 three_bet = scale(self._range("squeeze.raise", squeeze), SQUEEZE_PER_CALLER ** (callers - 1))
             else:
                 three_bet = self._range("vs_open.raise", group)
-            if hand in three_bet:
+            polar = (s.savvy and not callers and OPENER_GROUP[opener] in ("CO", "BTN", "SB")
+                     and hand in parse(RANGES["polar"]["bluff"]) and self._chance(POLAR_3BET * s.savvy))
+            if s.savvy and not callers and effective_bb <= RESHOVE_BB and (
+                    hand in three_bet or polar or hand in self._range("reshove", squeeze)):
+                raise_by(stack)  # 리쉬브: 얕은 스택에서는 3벳·폴드 대신 바로 올인한다
+            elif hand in three_bet or polar:
                 raise_by((3 + callers) * top_bet)  # 콜러가 없으면 3배
             elif s.scared and top_bet > SCARED_RAISE * stack:
                 self._fold_or_check(state)
@@ -650,9 +748,17 @@ class StyleBot:
         elif raises == 2:
             # 포스트플랍은 번호 순서로 행동하므로, 3벳한 사람보다 번호가 크면 포지션이 있다(IP).
             side = "IP" if player > raisers[1] else "OOP"
-            if hand in self._range("vs_3bet.raise", side):
+            acted = any(isinstance(op, (CheckingOrCalling, CompletionBettingOrRaisingTo)) and op.player_index == player
+                        for op in state.operations)
+            if acted:  # 오픈했거나 오픈에 콜했다가 3벳을 받았다
+                four_bet, flat = self._range("vs_3bet.raise", side), self._range("vs_3bet.call", side)
+            else:  # 오픈과 3벳을 콜드로 받았다: 콜드 4벳·콜드콜은 아주 좁다
+                four_bet, flat = self._range("tree.raise", "cold_4bet"), self._range("tree.call", "cold_4bet")
+            if s.savvy and callers and effective_stack(state, player) >= OVERCALL_DEPTH * state.checking_or_calling_amount:
+                flat = flat | self._range("overcall.call")  # 3벳에 콜러가 있다: 팟오즈·임플라이드 오즈로 오버콜
+            if hand in four_bet:
                 raise_by(2.2 * top_bet)
-            elif hand in self._range("vs_3bet.call", side) and not (s.scared and top_bet > SCARED_RAISE * stack):
+            elif hand in flat and not (s.scared and top_bet > SCARED_RAISE * stack):
                 state.check_or_call()
             elif stack >= DEEP_BB * bb and hand in self._range("limp.call") and self._chance(s.deep_call):
                 state.check_or_call()
@@ -675,6 +781,10 @@ class StyleBot:
         if s.ace_magnet and strength == 1 and "A" in hole and ("A" in board or hole == ["A", "A"]):
             strength = 2
         outs = draw_outs(state, player)
+        cards = [repr(c) for c in state.get_board_cards(0)]
+        opponents = sum(1 for i, status in enumerate(state.statuses) if status and i != player)
+        if street == 2 and outs >= 8:
+            self._drew = True
         raiser = preflop_raiser(state)
         actions = street_actions(state)
         bettors = [p for p, bet in actions if bet]
@@ -690,23 +800,32 @@ class StyleBot:
         if s.scared and state.total_pot_amount > SCARED_POT * state.stacks[player]:
             strength -= 1
             bluff = call_down = semi_bluff = 0
+        if s.savvy and opponents > 1:  # 멀티웨이에서는 블러프를 줄인다
+            bluff *= MULTIWAY_BLUFF ** (opponents - 1)
+            semi_bluff *= MULTIWAY_BLUFF ** (opponents - 1)
         to_call = state.checking_or_calling_amount
-        bet = state.total_pot_amount * s.bet_size
         trapping = strength >= s.trap and street < 3
 
         if to_call == 0:
             donk_spot = raiser not in (None, player) and raiser in state.actor_indices
+            hole_values = {RANK_ORDER.index(repr(c)[0]) for c in state.hole_cards[player]}
+            top_pair = strength == 1 and max(RANK_ORDER.index(c[0]) for c in cards) in hole_values
+            dry_trap = s.savvy and street == 1 and opponents == 1 and dry_flop(cards) and (
+                (top_pair and self._chance(DRY_TRAP * s.savvy)) or (strength >= 3 and self._chance(SET_TRAP * s.savvy)))
             if donk_spot and self._chance(s.donk):
-                self._raise_to(state, bet if strength >= s.bet_strength else self._bluff_bet(state, bet))
-            elif trapping:
-                state.check_or_call()
+                value = strength >= s.bet_strength
+                bet = self._bet(state, street, strength >= 3)
+                self._raise_to(state, bet if value else self._bluff_bet(state, bet))
+            elif trapping or dry_trap:
+                state.check_or_call()  # 마른 플랍의 트랩: 탑페어는 팟 조절, 트립스 이상은 체크레이즈·턴을 노린다
             elif strength >= 1 and self._chance(s.check_raise):
                 self._check_raise = (id(state), street)
                 state.check_or_call()
             elif strength >= s.bet_strength or (strength == s.bet_strength - 1 >= 1 and self._chance(s.thin_value)):
-                self._raise_to(state, bet)
-            elif self.rng.random() < bluff or (outs >= 8 and self._chance(semi_bluff)):
-                self._raise_to(state, self._bluff_bet(state, bet))
+                self._raise_to(state, self._bet(state, street, strength >= 3))
+            elif (self.rng.random() < bluff or (outs >= 8 and self._chance(semi_bluff))
+                  or self._savvy_bluff(street, strength, outs, semi_bluff, opponents, cards)):
+                self._raise_to(state, self._bluff_bet(state, self._bet(state, street, True)))
             else:
                 state.check_or_call()
             return
@@ -746,6 +865,8 @@ class StyleBot:
             self._raise_to(state, max(state.bets) * 3)  # 프리플랍 레이저로 동크 베팅을 받았다
         elif strength > s.bet_strength:
             self._raise_to(state, max(state.bets) * 3)
+        elif s.savvy and street < 3 and outs >= 8 and not all_in and self._chance(SEMI_RAISE * semi_bluff):
+            self._raise_to(state, max(state.bets) * 3)  # 드로우로 세미블러프 레이즈(먼저 체크했으면 체크레이즈)
         elif strength >= s.call_strength or draw_ok or self.rng.random() < call_down:
             if pot_odds <= CRY_ODDS and strength <= s.call_strength and self._chance(s.no_commit):
                 state.fold()  # 싸게 따라갈 수 있는데 패가 약해 보여 접는다

@@ -5,8 +5,8 @@ import warnings
 from pokerkit import NoLimitTexasHoldem
 
 import bots.styles as styles
-from bots.styles import (FISH, GLASS_CANNON, LAG, MANIAC, NIT, STATION, TAG, TILT_HANDS, StyleBot, combine,
-                         draw_outs, made_strength)
+from bots.styles import (BALANCED_REG, FISH, GLASS_CANNON, LAG, MANIAC, NIT, STATION, TAG, TILT_HANDS, StyleBot,
+                         combine, draw_outs, made_strength)
 from simulations.cash import run_cash
 from simulations.hand import AUTOMATIONS, chip_divmod
 from simulations.tournament import load_structure
@@ -259,6 +259,138 @@ class BlindDefenseTest(unittest.TestCase):
         for style in (NIT, GLASS_CANNON):
             self.assertEqual(self.bb_action(style, "Kh9c"), "CheckingOrCalling")
             self.assertEqual(self.bb_action(style, "9h6c"), "Folding")
+
+
+def preflop(actions, hand, me, stacks=None, players=9):
+    """9인 100/200에서 actions(자리 → 'f', 'c', 금액)대로 진행한 뒤 me 자리에 hand를 주고 상태를 돌려준다.
+
+    actions에 없는 자리는 폴드한다. 0=SB, 1=BB, 2=UTG, ..., 7=CO, 8=BTN.
+    """
+    game = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)
+    state = game(stacks or [20000] * players, players)
+    fillers = iter(["2c2d", "3c3d", "4c4d", "5c5d", "6c6d", "7c7d", "8c8d", "9c9d", "TcTd"])
+    for i in range(players):
+        state.deal_hole(hand if i == me else next(fillers))
+    todo = list(actions)
+    while state.actor_index != me or todo and todo[0][0] == me:
+        i = state.actor_index
+        if todo and todo[0][0] == i:
+            act = todo.pop(0)[1]
+            state.check_or_call() if act == "c" else state.complete_bet_or_raise_to(act)
+        else:
+            state.fold()
+    return state
+
+
+def decide(style, state, seed=0, bubble=False):
+    bot = StyleBot(style, random.Random(seed))
+    bot.bubble(bubble)
+    before = len(state.operations)
+    bot.act(state)
+    op = state.operations[before]
+    return type(op).__name__, getattr(op, "amount", None)
+
+
+class SavvyPreflopTest(unittest.TestCase):
+    def test_cold_three_bet_is_narrow(self):
+        # UTG 오픈, CO 3벳을 버튼이 콜드로 받는다: 99는 접고(오프너라면 콜할 핸드), JJ는 콜, QQ는 콜드 4벳
+        spot = [(2, 500), (7, 1500)]
+        self.assertEqual(decide(TAG, preflop(spot, "9h9s", 8))[0], "Folding")
+        self.assertEqual(decide(TAG, preflop(spot, "JhJs", 8))[0], "CheckingOrCalling")
+        self.assertEqual(decide(TAG, preflop(spot, "QhQs", 8))[0], "CompletionBettingOrRaisingTo")
+
+    def test_overcall_three_bet_with_suited_connector_after_a_caller(self):
+        # CO 오픈, 버튼 3벳, SB 콜 → BB가 100BB로 76s를 오버콜한다. 콜러가 없으면 접는다. 피쉬형이 아닌 숙련 성향만
+        self.assertEqual(decide(TAG, preflop([(7, 500), (8, 1500), (0, "c")], "7h6h", 1))[0], "CheckingOrCalling")
+        self.assertEqual(decide(TAG, preflop([(7, 500), (8, 1500)], "7h6h", 1))[0], "Folding")
+
+    def test_polar_three_bet_bluffs_only_vs_late_opens(self):
+        late = {decide(BALANCED_REG, preflop([(7, 500)], "Kh7h", 8), seed)[0] for seed in range(30)}
+        early = {decide(BALANCED_REG, preflop([(2, 500)], "Kh7h", 8), seed)[0] for seed in range(30)}
+        self.assertEqual(late, {"CompletionBettingOrRaisingTo", "Folding"})  # 섞는다
+        self.assertEqual(early, {"Folding"})
+
+    def test_reshove_at_twenty_bb(self):
+        # 20BB 버튼이 CO 오픈에 A9o로 바로 올인한다(3벳·폴드 대신)
+        stacks = [20000] * 9
+        stacks[8] = 4000
+        self.assertEqual(decide(TAG, preflop([(7, 500)], "Ah9c", 8, stacks)), ("CompletionBettingOrRaisingTo", 4000))
+
+    def test_limp_shove_with_premiums_when_short(self):
+        stacks = [20000] * 9
+        stacks[2] = 2400  # UTG 12BB
+        moves = {decide(BALANCED_REG, preflop([], "AhAs", 2, stacks), seed)[0] for seed in range(30)}
+        self.assertIn("CheckingOrCalling", moves)  # 가끔 림프한다
+        # 림프한 뒤 레이즈를 받으면 올인한다
+        state = preflop([(2, "c"), (7, 500)], "AhAs", 2, stacks)
+        self.assertEqual(decide(BALANCED_REG, state), ("CompletionBettingOrRaisingTo", 2400))
+        self.assertEqual({decide(FISH, preflop([], "AhAs", 2, stacks), seed)[0] for seed in range(30)},
+                         {"CompletionBettingOrRaisingTo"})  # 숙련되지 않은 성향은 하지 않는다
+
+    def test_bubble_chip_leader_opens_wider(self):
+        stacks = [20000] * 9
+        stacks[7] = 60000  # CO가 테이블 칩리더
+        self.assertEqual(decide(TAG, preflop([], "Ah6c", 7, stacks))[0], "Folding")
+        self.assertEqual(decide(TAG, preflop([], "Ah6c", 7, stacks), bubble=True)[0], "CompletionBettingOrRaisingTo")
+
+
+class SavvyPostflopTest(unittest.TestCase):
+    def test_semi_bluff_raise_with_flush_draw(self):
+        # 헤즈업 플랍에서 BB(0번)가 체크, 버튼(1번)이 베팅 → BB가 플러시 드로우로 가끔 체크레이즈한다
+        moves = set()
+        for seed in range(30):
+            state = flop_state(["Ah5h", "KsKd"], "9h4h2c")
+            state.check_or_call()
+            state.complete_bet_or_raise_to(800)
+            moves.add(decide(TAG, state, seed)[0])
+        self.assertIn("CompletionBettingOrRaisingTo", moves)
+
+    def test_small_bet_on_dry_flop_and_big_on_wet(self):
+        # 탑페어(AK)로 베팅할 때 마른 보드 K72 레인보우는 1/3 팟, 젖은 보드 KT9 투톤은 3/4 팟
+        sizes = {}
+        for board in ("Kc7s2h", "KhTh9c"):
+            for seed in range(30):
+                kind, amount = decide(TAG, flop_state(["AdKd", "3s4s"], board), seed)
+                if kind == "CompletionBettingOrRaisingTo":
+                    sizes[board] = amount
+                    break
+        pot = flop_state(["AdKd", "3s4s"], "Kc7s2h").total_pot_amount
+        self.assertAlmostEqual(sizes["Kc7s2h"], pot / 3, delta=100)
+        self.assertAlmostEqual(sizes["KhTh9c"], pot * 3 / 4, delta=100)
+
+    def test_traps_top_pair_on_dry_flop_sometimes(self):
+        moves = {decide(TAG, flop_state(["AdKd", "3s4s"], "Kc7s2h"), seed)[0] for seed in range(40)}
+        self.assertEqual(moves, {"CompletionBettingOrRaisingTo", "CheckingOrCalling"})
+        # 숙련되지 않은 성향(피쉬)은 늘 같은 기준으로 친다
+        self.assertEqual({decide(FISH, flop_state(["AdKd", "3s4s"], "Kc7s2h"), seed)[0] for seed in range(40)},
+                         {"CompletionBettingOrRaisingTo"})
+
+    def test_bluffs_less_multiway(self):
+        # 프리플랍 레이저가 에어로 C벳하는 빈도: 헤즈업보다 3인 팟에서 적다
+        def cbets(holes):
+            count = 0
+            for seed in range(200):
+                state = flop_state(holes, "Kc7s2h")
+                while state.actor_index != len(holes) - 1:
+                    state.check_or_call()
+                count += decide(BALANCED_REG, state, seed)[0] == "CompletionBettingOrRaisingTo"
+            return count
+        self.assertLess(cbets(["3s4s", "5d6d", "QhJh"]), 0.7 * cbets(["3s4s", "QhJh"]))
+
+    def test_barrels_scare_turn_after_betting_flop(self):
+        moves = set()
+        for seed in range(40):
+            state = flop_state(["8d7c", "3s4s"], "Jc9s2h")
+            bot = StyleBot(BALANCED_REG, random.Random(seed))
+            bot._bet_streets = {1}  # 플랍에 베팅했다
+            state.check_or_call()
+            state.check_or_call()
+            state.deal_board("As")  # 겁나는 턴: 오버카드 A
+            before = len(state.operations)
+            bot._now = BALANCED_REG
+            bot._postflop(state)
+            moves.add(type(state.operations[before]).__name__)
+        self.assertIn("CompletionBettingOrRaisingTo", moves)
 
 
 class PostflopResponseTest(unittest.TestCase):
