@@ -30,6 +30,7 @@ SIZES = [6, 9]
 STARTS = [30, 50, 100]  # 평균 스택(BB)
 SPREAD = (0.3, 2.0)  # 자리마다 평균 스택에 곱하는 배율의 범위(숏·커버 스택이 섞이게)
 MIN_STACK = 5
+SHORT_STACKS = (2, 10)  # 푸시폴드 연습: 이 테이블 모든 자리의 스택 범위(BB)
 # 토너먼트 구간: 키 → (이름, 평균 스택 범위(BB), ICM 비중). 레지마감 전은 리엔트리할 수 있어 칩 EV와 섞는다(비중이 낮다)
 PHASES = {
     "early": ("게임 초기", (80, 120), 0.25),
@@ -133,8 +134,11 @@ def players_left(rng: random.Random, phase: str, entries: int, paid: int) -> int
     }[phase]
 
 
-def make_base(rng: random.Random) -> dict:
-    """토너먼트 구간·상금 구조를 정하고, 남은 인원에 맞춰 이 테이블과 다른 테이블의 스택을 흩뿌린다."""
+def make_base(rng: random.Random, short: bool = False) -> dict:
+    """토너먼트 구간·상금 구조를 정하고, 남은 인원에 맞춰 이 테이블과 다른 테이블의 스택을 흩뿌린다.
+
+    short면 이 테이블의 모든 스택을 SHORT_STACKS 안에 둬 푸시폴드 구간 문제만 나오게 한다.
+    """
     name, entries, pay = structure(rng)
     phases = [k for k in PHASES if k != "money" or len(pay) > 2]  # 머니점프는 지급 단계가 여럿일 때(일반 MTT)
     phase = rng.choice(phases)
@@ -142,6 +146,9 @@ def make_base(rng: random.Random) -> dict:
     left = players_left(rng, phase, entries, len(pay))
     avg = rng.randint(low, high)
     stack = lambda: max(MIN_STACK, round(avg * rng.uniform(*SPREAD)))
+    if short:
+        avg = sum(SHORT_STACKS) // 2
+        stack = lambda: rng.randint(*SHORT_STACKS)
     base = {"size": min(rng.choice(SIZES), left), "start": avg, "payouts": ",".join(map(str, pay)), "icm_w": weight}
     names = [s["name"] for s in range_view(query(base, [], [], []))["seats"]]
     base["stacks"] = {n: stack() for n in names}
@@ -362,12 +369,13 @@ def statements(data: dict, cls: str, combo: str, board: list, best: str, f: dict
     return result
 
 
-def make_spot(seed: int | None = None) -> dict:
+def make_spot(seed: int | None = None, short: bool = False) -> dict:
+    """무작위 스팟 문제. short면 10BB 이하 푸시폴드 프리플랍 문제만 낸다."""
     rng = random.Random(seed)
-    postflop = rng.random() < POSTFLOP_SHARE  # 한 번 정하면 다시 뽑아도 그대로(플랍 전에 끝나 다시 뽑을 때 프리플랍으로 기울지 않게)
+    postflop = not short and rng.random() < POSTFLOP_SHARE  # 한 번 정하면 다시 뽑아도 그대로(플랍 전에 끝나 다시 뽑을 때 프리플랍으로 기울지 않게)
     for i in range(30):
         if i % 10 == 0:  # 같은 구간·스택으로 몇 번 다시 진행한다(스택을 매번 새로 뿌리면 계산 캐시가 맞지 않아 느리다)
-            base = make_base(rng)
+            base = make_base(rng, short)
         spot = walk(rng, postflop, base)
         if spot:
             return spot

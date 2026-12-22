@@ -27,6 +27,14 @@ class QuizTest(unittest.TestCase):
                 self.assertIn(spot["street"], ("플랍", "턴", "리버"))
                 self.assertIsNotNone(spot["answer"]["category"])
 
+    def test_short_spots_are_push_fold_preflop(self):
+        # 푸시폴드만: 이 테이블 모든 스택이 10BB 이하라 프리플랍 푸시폴드 문제만 나온다
+        for seed in range(4):
+            spot = quiz.make_spot(seed, short=True)
+            self.assertEqual(spot["board"], [])
+            self.assertIn("푸시폴드", spot["depth_label"])
+            self.assertTrue(all(2 <= v <= 10 for v in spot["state"]["base"]["stacks"].values()))
+
     def test_statements_match_the_answer(self):
         for seed in range(10):
             spot = quiz.make_spot(seed)

@@ -96,6 +96,7 @@
   <header>
     <h1>스팟 문제</h1>
     <span class="muted" id="score"></span>
+    <label class="muted"><input type="checkbox" id="short"> 푸시폴드만 (10BB 이하)</label>
     <a href="/ranges">레인지 표</a>
   </header>
   <div class="panel main">
@@ -144,7 +145,7 @@ const steps = s => [...s.history, ...s.post_history];  // 지나온 액션 전�
 async function next() {
   loading("문제를 만드는 중… (포스트플랍은 몇 초 걸립니다)");
   log = []; handSaved = false; before = null;
-  spot = await (await fetch("/quiz/spot.json")).json();
+  spot = await (await fetch("/quiz/spot.json" + (document.getElementById("short").checked ? "?short=1" : ""))).json();
   render();
 }
 
@@ -393,6 +394,7 @@ async function saveHand() {
 
 function showScore() { document.getElementById("score").textContent = `정답 ${score.right} / ${score.total}`; }
 showScore();
+document.getElementById("short").onchange = next;  // 바꾸면 바로 그 종류의 새 문제
 next();
 </script>
 </body>
