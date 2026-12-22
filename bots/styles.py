@@ -48,7 +48,7 @@ SHOVE_COVER = 3
 SHOVE_BUST_EDGE = 0.04
 # 숙련된 성향(savvy > 0)이 섞는 레귤러의 플레이(가정값). 확률은 savvy를 곱해서 쓴다.
 # 프리플랍
-POLAR_3BET = 0.4  # 뒷자리 오픈에 [polar] 블러프 핸드로 3벳할 확률
+POLAR_3BET = 0.4  # 뒷자리 오픈에 [polar] 블러프 핸드로 3벳할 확률. 콜러가 한 명이면(SB·BB의 스퀴즈 등) 같은 확률로 스퀴즈한다
 RESHOVE_BB = 25  # 유효스택이 이 BB 이하면 3벳 대신 올인한다([reshove] 레인지를 더한다)
 OVERCALL_DEPTH = 15  # 3벳에 콜러가 있을 때 남은 유효스택이 콜 금액의 이 배수 이상이면 [overcall] 핸드로 따라간다
 LIMP_SHOVE_BB = 15  # 유효스택이 이 BB 이하이고 앞이 모두 폴드했으면 프리미엄으로 가끔 림프했다가 레이즈가 오면 올인한다
@@ -724,13 +724,16 @@ class StyleBot:
             squeeze = OPENER_GROUP[opener] if OPENER_GROUP[opener] in ("EP", "MP") else "LATE"
             if callers:  # 콜러가 있으면 3벳은 스퀴즈 레인지로만 한다
                 three_bet = scale(self._range("squeeze.raise", squeeze), SQUEEZE_PER_CALLER ** (callers - 1))
+                if s.savvy and callers == 1 and squeeze == "LATE":
+                    three_bet |= self._range("vs_open.raise", group)  # 뒷자리 오픈은 넓고 콜러는 캡돼 있어 3벳 레인지로 스퀴즈한다
             else:
                 three_bet = self._range("vs_open.raise", group)
-            polar = (s.savvy and not callers and OPENER_GROUP[opener] in ("CO", "BTN", "SB")
+            # 폴라 블러프 3벳: 뒷자리 오픈에 콜러가 없거나 한 명(오픈에 콜한 사람의 레인지는 캡돼 있어 스퀴즈가 잘 통한다)
+            polar = (s.savvy and callers <= 1 and OPENER_GROUP[opener] in ("CO", "BTN", "SB")
                      and hand in parse(RANGES["polar"]["bluff"]) and self._chance(POLAR_3BET * s.savvy))
-            if s.savvy and not callers and effective_bb <= RESHOVE_BB and (
-                    hand in three_bet or polar or hand in self._range("reshove", squeeze)):
-                raise_by(stack)  # 리쉬브: 얕은 스택에서는 3벳·폴드 대신 바로 올인한다
+            if s.savvy and effective_bb <= RESHOVE_BB and (
+                    hand in three_bet or polar or (not callers and hand in self._range("reshove", squeeze))):
+                raise_by(stack)  # 리쉬브·스퀴즈 올인: 얕은 스택에서는 3벳·폴드 대신 바로 올인한다
             elif hand in three_bet or polar:
                 raise_by((3 + callers) * top_bet)  # 콜러가 없으면 3배
             elif s.scared and top_bet > SCARED_RAISE * stack:

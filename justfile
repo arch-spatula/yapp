@@ -5,7 +5,7 @@ shell:
 # 브라우저에서 봇들과 플레이합니다. 예: just play apl-seed-reentry --players 27
 # 기본(pub-guide-freezeout)은 상대 성향을 무작위로 뽑습니다. 상대 구성이 정해진 게임:
 #   just play leak-practice   누수 연습: 펍 5테이블 MTT(레귤러 45명, 500BB 스타트, 콜 대신 레이즈·폴드, 체크레이즈, 얇은 밸류, 푸시폴드,
-#                             MDF 과폴드·턴 배럴·숏스택 오픈 후 폴드)
+#                             MDF 과폴드·턴 배럴·숏스택 오픈 후 폴드·SB 콜에 대한 스퀴즈)
 #   just play home-game       처음 치는 사람이 대부분인 홈게임(8인, 100BB, 느린 블라인드)
 play structure="pub-guide-freezeout" *args:
     nix develop --command python -m simulations.web simulations/structures/{{structure}}.toml {{args}}

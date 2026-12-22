@@ -310,6 +310,13 @@ class SavvyPreflopTest(unittest.TestCase):
         self.assertEqual(late, {"CompletionBettingOrRaisingTo", "Folding"})  # 섞는다
         self.assertEqual(early, {"Folding"})
 
+    def test_squeeze_bluffs_against_one_caller(self):
+        # 버튼 오픈에 SB가 콜하면 BB가 K7s로 섞어 스퀴즈한다(4배). UTG 오픈에 콜이면 블러프 스퀴즈는 없다
+        late = {decide(BALANCED_REG, preflop([(8, 500), (0, "c")], "Kh7h", 1), seed) for seed in range(30)}
+        self.assertIn(("CompletionBettingOrRaisingTo", 2000), late)
+        early = {decide(BALANCED_REG, preflop([(2, 500), (0, "c")], "Kh7h", 1), seed)[0] for seed in range(30)}
+        self.assertNotIn("CompletionBettingOrRaisingTo", early)
+
     def test_reshove_at_twenty_bb(self):
         # 20BB 버튼이 CO 오픈에 A9o로 바로 올인한다(3벳·폴드 대신)
         stacks = [20000] * 9
