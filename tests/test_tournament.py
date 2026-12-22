@@ -169,13 +169,16 @@ if __name__ == "__main__":
 
 class LineupTest(unittest.TestCase):
     def test_structure_opponents(self):
-        # 게임별 상대 구성: 나를 뺀 인원이 목록 길이와 같으면 목록의 성향이 한 번씩 앉는다. 목록이 없으면 무작위(기본 게임)
+        # 게임별 상대 구성: 나를 뺀 인원이 목록 길이의 배수면 목록의 성향이 같은 수만큼 앉는다. 목록이 없으면 무작위(기본 게임)
         from bots.styles import style_of
         for name in ("leak-practice", "home-game"):
             structure = load_structure(f"simulations/structures/{name}.toml")
             specs = structure["opponents"]
-            bots = make_bots(structure["seats"] - 1, random.Random(3), specs)
-            self.assertEqual(sorted(b.style.label for b in bots.values()), sorted(style_of(s).label for s in specs))
+            count = structure.get("players", structure["seats"]) - 1
+            laps = count // len(specs)
+            self.assertEqual(count, laps * len(specs))
+            bots = make_bots(count, random.Random(3), specs)
+            self.assertEqual(sorted(b.style.label for b in bots.values()), sorted(style_of(s).label for s in specs * laps))
         self.assertNotIn("opponents", load_structure("simulations/structures/pub-guide-freezeout.toml"))
         with self.assertRaises(ValueError):
             style_of("FISH+FIT_OR_FOLD")  # 피쉬에는 어울리지 않는 습관
