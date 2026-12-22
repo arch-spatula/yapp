@@ -7,7 +7,7 @@ from bots.styles import BASE_STYLES, CONFLICTS, MAX_TRAITS, TRAITS, chen_score
 from pokerkit import Card
 from simulations.cash import run_cash
 from simulations.hand import CHIP_UNIT
-from simulations.tournament import Table, balance, level_at, load_structure, make_bots, run_tournament
+from simulations.tournament import Table, balance, hand_minutes, level_at, load_structure, make_bots, run_tournament
 
 STRUCTURES = Path("simulations/structures")
 
@@ -62,16 +62,34 @@ class LevelTest(unittest.TestCase):
     def test_levels_follow_structure_then_double(self):
         s = {"level_minutes": 10, "levels": [[100, 200, 0], [200, 400, 50]]}
         self.assertEqual(level_at(s, 0), (1, 100, 200, 0))
-        self.assertEqual(level_at(s, 5), (2, 200, 400, 50))
-        self.assertEqual(level_at(s, 10), (3, 400, 800, 100))
+        self.assertEqual(level_at(s, 10), (2, 200, 400, 50))
+        self.assertEqual(level_at(s, 20.5), (3, 400, 800, 100))
+
+    def test_short_handed_hands_are_faster(self):
+        # 9인은 한 판 2분, 인원이 적을수록 빨리 돌아 같은 레벨에서 더 많은 판을 친다
+        self.assertEqual(hand_minutes(9), 2)
+        self.assertLess(hand_minutes(2), 1)
+        self.assertLess(hand_minutes(3), hand_minutes(6))
 
 
 class BalanceTest(unittest.TestCase):
     def test_merges_and_evens_tables(self):
         tables = [Table(1, list("abcdefghi"), 9), Table(2, list("jk"), 9), Table(3, list("lmn"), 9)]
-        balance(tables, 9)
+        balance(tables, 9, random.Random(0))
         self.assertEqual(sorted(len(t.players) for t in tables), [7, 7])
         self.assertEqual(sorted(sum((t.players for t in tables), [])), list("abcdefghijklmn"))
+
+    def test_broken_table_players_draw_any_seat(self):
+        # 깨진 테이블의 플레이어는 추첨으로 앉는다: 옮겨 갈 때와 달리 다음 판 SB·버튼 자리도 나온다
+        drawn = set()
+        for seed in range(40):
+            table = Table(1, list("ABCDEF"), 9)
+            table.next_hand()  # SB A, BB B. 다음 판 버튼 A, SB B
+            table.remove("A")
+            table.remove("B")
+            table.draw_seat("Z", random.Random(seed))
+            drawn.add(table.seats.index("Z"))
+        self.assertTrue({0, 1} <= drawn)
 
 
 class DeadButtonTest(unittest.TestCase):

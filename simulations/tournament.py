@@ -1,7 +1,7 @@
 """스트럭처 파일대로 토너먼트를 봇끼리 진행한다.
 
-시간은 라운드(모든 테이블이 한 판씩)로 센다. 라이브 기준 한 판에 약 2분으로 보고
-레벨 시간을 라운드 수로 바꾼다. 브레이크, 늦은 등록, 데드 버튼 규칙은 다루지 않는다.
+시간은 라운드(모든 테이블이 한 판씩)로 센다. 라운드마다 가장 인원이 많은 테이블의 한 판 시간(hand_minutes:
+9인 약 2분, 인원이 적을수록 짧다)만큼 대회 시계가 흐르고, 레벨은 그 시계로 오른다. 브레이크, 늦은 등록, 데드 버튼 규칙은 다루지 않는다.
 """
 
 import argparse
@@ -16,7 +16,13 @@ from bots.styles import StyleBot, random_style, style_of
 from simulations.hand import CHIP_UNIT, play_hand, record_path
 from simulations.human import HumanPlayer
 
-MINUTES_PER_HAND = 2
+
+
+def hand_minutes(players: int) -> float:
+    """한 판에 걸리는 시간(분). 인원이 적을수록 빨리 돈다(가정값: 라이브 기준 9인 시간당 약 30판, 6인 40판, 헤즈업 70판)."""
+    return 0.5 + players / 6
+
+
 # 상금권(국내 펍이면 포인트·시드권) 비율. 펍마다 달라 출처가 없어 참가자 상위 20%로 가정한다.
 PAID_SHARE = 0.2
 
@@ -45,9 +51,9 @@ def load_structure(path) -> dict:
     return structure
 
 
-def level_at(structure: dict, round_index: int) -> tuple[int, int, int, int]:
-    """(레벨 번호, SB, BB, BB 앤티). 마지막 레벨 이후로는 레벨마다 2배로 올린다."""
-    i = round_index * MINUTES_PER_HAND // structure["level_minutes"]
+def level_at(structure: dict, minutes: float) -> tuple[int, int, int, int]:
+    """대회 시작 후 minutes분일 때 (레벨 번호, SB, BB, BB 앤티). 마지막 레벨 이후로는 레벨마다 2배로 올린다."""
+    i = int(minutes // structure["level_minutes"])
     levels = structure["levels"]
     sb, bb, ante = levels[min(i, len(levels) - 1)]
     factor = 2 ** max(0, i - len(levels) + 1)
@@ -122,15 +128,27 @@ class Table:
         self.seats[allowed[0]] = player
         self.waiting.add(player)
 
+    def draw_seat(self, player: str, rng: random.Random) -> None:
+        """깨진 테이블에서 온 플레이어를 추첨한 빈자리에 앉힌다(TDA: SB·버튼 자리도 나올 수 있다).
 
-def balance(tables: list[Table], seats: int) -> None:
-    """테이블을 합칠 수 있으면 합치고, 인원 차이가 2명 이상이면 옮긴다."""
+        버튼과 SB 사이(두 자리 포함)에 앉으면 next_hand가 버튼이 지나갈 때까지 쉬게 한다.
+        """
+        self.seats[rng.choice([s for s, p in enumerate(self.seats) if p is None])] = player
+        self.waiting.add(player)
+
+
+def balance(tables: list[Table], seats: int, rng: random.Random) -> None:
+    """TDA처럼 테이블을 합칠 수 있으면 하나를 깨고, 인원 차이가 2명 이상이면 옮긴다. 칩 수량은 보지 않는다.
+
+    깨진 테이블의 플레이어는 추첨으로 새 자리를 받는다(인원이 적은 테이블부터 채운다).
+    인원을 맞출 때는 큰 테이블에서 다음 판 BB가 될 사람을 작은 테이블의 가장 나쁜 자리(seat)로 옮긴다.
+    """
     tables[:] = [t for t in tables if t.players]
     while len(tables) > 1 and sum(len(t.players) for t in tables) <= (len(tables) - 1) * seats:
         broken = min(tables, key=lambda t: len(t.players))
         tables.remove(broken)
-        for player in broken.players:
-            min(tables, key=lambda t: len(t.players)).seat(player)
+        for player in rng.sample(broken.players, len(broken.players)):
+            min(tables, key=lambda t: len(t.players)).draw_seat(player, rng)
     while True:
         big = max(tables, key=lambda t: len(t.players))
         small = min(tables, key=lambda t: len(t.players))
@@ -168,11 +186,11 @@ def run_tournament(structure: dict, bots: dict, rng: random.Random, record: list
     places: dict[str, int] = {}
     alive = set(players)
     addon_done = False
-    round_index = 0
+    minutes = 0.0  # 대회 시계: 라운드마다 가장 인원이 많은 테이블의 한 판 시간만큼 흐른다(테이블들은 동시에 친다)
 
     paid = max(1, math.ceil(len(players) * PAID_SHARE))
     while len(alive) > 1:
-        level, sb, bb, ante = level_at(structure, round_index)
+        level, sb, bb, ante = level_at(structure, minutes)
         on_bubble = paid < len(alive) <= paid + max(1, paid // 2)  # 상금권 바로 앞
         for player in alive:
             if hasattr(bots[player], "bubble"):
@@ -225,9 +243,9 @@ def run_tournament(structure: dict, bots: dict, rng: random.Random, record: list
                 alive.remove(player)
                 table.remove(player)
 
-        balance(tables, seats)
+        balance(tables, seats, rng)
         assert sum(stacks[p] for p in alive) == total, "칩 총합이 맞지 않습니다"
-        round_index += 1
+        minutes += hand_minutes(max(len(t.players) for t in tables))
 
     (winner,) = alive
     places[winner] = 1
