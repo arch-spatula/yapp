@@ -175,6 +175,43 @@ class StyleBehaviorTest(unittest.TestCase):
         self.assertEqual(sum(net.values()), 0)
 
 
+class BlindDefenseTest(unittest.TestCase):
+    def bb_action(self, style, hand, opener=8, open_to=400):
+        """9인 100/200에서 opener(8=버튼, 2=UTG)가 open_to로 오픈하고 나머지가 폴드한 뒤 BB(1번)의 행동."""
+        game = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)
+        state = game([20000] * 9, 9)
+        for i in range(9):
+            state.deal_hole(hand if i == 1 else ["2c2d", "3c3d", "4c4d", "5c5d", "6c6d", "7c7d", "8c8d", "9c9d", "TcTd"][i])
+        while state.actor_index != 1:
+            state.complete_bet_or_raise_to(open_to) if state.actor_index == opener else state.fold()
+        before = len(state.operations)
+        StyleBot(style, random.Random(0)).act(state)
+        return type(state.operations[before]).__name__
+
+    def test_bb_defends_by_pot_odds(self):
+        # 2BB 버튼 오픈: 약한 A·K 오프수트도 가격이 맞아 받고, 72o는 접는다
+        self.assertEqual(self.bb_action(TAG, "Ah8c"), "CheckingOrCalling")
+        self.assertEqual(self.bb_action(TAG, "Kh5c"), "CheckingOrCalling")
+        self.assertEqual(self.bb_action(TAG, "7h2c"), "Folding")
+        # 같은 핸드도 오픈이 크면(5BB) 가격이 나빠 접고, 앞자리(UTG) 오픈은 레인지가 강해 접는다
+        self.assertEqual(self.bb_action(TAG, "Kh5c", open_to=1000), "Folding")
+        self.assertEqual(self.bb_action(TAG, "Kh5c", opener=2), "Folding")
+
+    def test_equity_table_covers_open_ranges(self):
+        # ranges.toml의 오픈 자리마다 169가지 핸드 에쿼티가 있다(자리를 더하면 python -m bots.blind_equity로 다시 만든다)
+        from bots.ranges import HANDS, RANGES
+        self.assertEqual(set(styles.BLIND_EQUITY), set(RANGES["open"]))
+        for table in styles.BLIND_EQUITY.values():
+            self.assertEqual(set(table), set(HANDS))
+        self.assertGreater(styles.BLIND_EQUITY["BTN"]["A8o"], styles.BLIND_EQUITY["UTG"]["A8o"])  # 넓은 레인지 상대로 더 높다
+
+    def test_tight_styles_still_defend_small_opens(self):
+        # 닛·유리대포도 블라인드에서 2BB 오픈에 받을 핸드는 받는다(레귤러보다 좁을 뿐)
+        for style in (NIT, GLASS_CANNON):
+            self.assertEqual(self.bb_action(style, "Kh9c"), "CheckingOrCalling")
+            self.assertEqual(self.bb_action(style, "9h6c"), "Folding")
+
+
 class PostflopResponseTest(unittest.TestCase):
     """헤즈업 flop_state에서 1번(버튼)이 프리플랍 레이저, 0번(BB)이 플랍에서 먼저 행동한다."""
 

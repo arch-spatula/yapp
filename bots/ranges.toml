@@ -35,7 +35,7 @@ call = "JJ-99, AQs-AJs, KQs, AQo"
 
 [vs_open.EP.BB]
 raise = "QQ+, AKs, AKo"
-call = "JJ-22, AQs-A2s, KTs+, QTs+, J9s+, T9s, 98s, 87s, 76s, 65s, AQo-AJo, KQo"
+call = "JJ-22, AQs-A2s, K8s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 76s, 65s, 54s, AQo-ATo, KJo+, QJo"
 
 [vs_open.MP.IP]
 raise = "JJ+, AQs+, AKo, KQs, A5s-A4s"
@@ -50,7 +50,7 @@ call = "TT-88, AJs, KJs, QJs, AQo"
 [vs_open.MP.BB]
 raise = "JJ+, AQs+, AKo, A5s-A4s"
 bluff = "A5s-A4s"
-call = "TT-22, AJs-A2s, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 76s, 65s, 54s, AQo-ATo, KJo+, QJo"
+call = "TT-22, AJs-A2s, K7s+, Q8s+, J8s+, T8s+, 97s+, 86s+, 75s+, 64s+, 54s, AQo-A9o, KTo+, QTo+, JTo"
 
 [vs_open.CO.IP]
 raise = "TT+, AJs+, KQs, AQo+, A5s-A3s, 76s, 65s"

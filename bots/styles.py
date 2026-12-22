@@ -5,10 +5,12 @@
 포스트플랍은 완성된 족보 등급과 드로우 아웃 수에, 받은 액션(C벳, 동크, 레이즈)별 대응을 더해 판단한다.
 """
 
+import json
 import random
 from collections import Counter
 from dataclasses import dataclass, replace
 from functools import cache
+from pathlib import Path
 
 from pokerkit import (BoardDealing, CheckingOrCalling, CompletionBettingOrRaisingTo, Label, StandardHighHand,
                       State)
@@ -25,6 +27,31 @@ SEATS_FROM_BUTTON = ["BTN", "CO", "HJ", "LJ", "UTG+4", "UTG+3", "UTG+2", "UTG+1"
 OPENER_GROUP = {"UTG": "EP", "UTG+1": "EP", "UTG+2": "EP", "UTG+3": "EP", "UTG+4": "EP", "LJ": "MP", "HJ": "MP", "CO": "CO", "BTN": "BTN",
                 "SB": "SB", "BTN/SB": "SB", "BB": "MP"}
 SQUEEZE_PER_CALLER = 0.85  # 스퀴즈할 때 콜러가 한 명 늘 때마다 레인지를 이만큼 좁힌다(가정값)
+# 블라인드 디펜스(가정값): 팟오즈로 받는다. 오픈한 자리의 오픈 레인지를 상대로 한 에쿼티(blind_equity.json)에
+# 실현율을 곱한 값이 콜 가격(콜 금액 ÷ 콜한 뒤 팟)보다 크면 콜한다. 그래서 민레이즈·BB 앤티·동전 블라인드·앞의 콜러가
+# 저절로 반영된다. 실현율은 포지션 없이 칠 때의 대략값이다: 핸드 종류(페어·수딧 > 오프수트 A·K·브로드웨이·커넥터 >
+# 나머지 오프수트)에 에쿼티 비례(에쿼티 ÷ 50%)를 곱한다. 약한 핸드일수록 플랍 이후 끝까지 가기 어렵기 때문이다.
+# 값은 2BB 오픈·BB 앤티에서 TAG의 BB 방어가 대략 UTG 오픈 40%, CO 65%, BTN 75%가 되게 맞췄다.
+# SB는 BB가 뒤에 남아 있어 더 깎고, 콜러가 있으면 한 명마다 더 깎는다. 성향은 요구 기준만 바꾼다:
+# 콜 배율이 낮을수록 더 높은 실현 에쿼티를 요구하되(타이트한 성향도 BLIND_CALL_FLOOR보다는 덜 좁히지 않는다),
+# 버블에서 사리는 성향은 버블 배율만큼 더 요구한다. 성향의 기존 콜 레인지(습관 포함)는 그대로 더한다.
+BLIND_EQUITY = json.loads(Path(__file__).with_name("blind_equity.json").read_text())
+BLIND_REALIZE = (0.9, 0.8, 0.7)
+BLIND_SB_REALIZE = 0.85
+BLIND_CALLER_REALIZE = 0.9
+BLIND_CALL_FLOOR = 0.7
+
+
+def blind_realization(hand: str, equity: float) -> float:
+    """포지션 없이 실현하는 에쿼티 비율(BLIND_REALIZE 설명)."""
+    high, low = RANK_ORDER.index(hand[0]), RANK_ORDER.index(hand[1])
+    if len(hand) == 2 or hand[2] == "s":
+        kind = BLIND_REALIZE[0]
+    elif high >= RANK_ORDER.index("K") or low >= RANK_ORDER.index("T") or (high - low <= 2 and low >= RANK_ORDER.index("6")):
+        kind = BLIND_REALIZE[1]
+    else:
+        kind = BLIND_REALIZE[2]
+    return kind * equity / 0.5
 
 
 def chen_score(cards) -> int:
@@ -510,6 +537,22 @@ class StyleBot:
     def _range(self, key: str, sub: str = "") -> frozenset[str]:
         return style_range(self.playing, key, sub, self.on_bubble, self._depth)
 
+    def _blind_call(self, state: State, pos: str, group: str, opener: str, callers: int) -> frozenset[str]:
+        """블라인드에서 오픈을 받았을 때의 콜 레인지: 팟오즈로 받는다(BLIND_EQUITY 설명)."""
+        s = self.playing
+        posted = sorted(b for b in state.blinds_or_straddles if b)
+        if pos == "SB" and posted[0] == posted[-1]:  # 동전 블라인드: SB도 1BB를 다 냈으므로 BB처럼 받는다
+            pos, group = "BB", group.replace(".SB", ".BB")
+        style = replace(s, call_scale=max(s.call_scale, BLIND_CALL_FLOOR))
+        depth = "mid" if self._depth == "short" else self._depth
+        hands = style_range(style, "vs_open.call", group, self.on_bubble, depth)
+        to_call = state.checking_or_calling_amount
+        price = to_call / (state.total_pot_amount + to_call)
+        need = price / style.call_scale ** 0.5 / (s.bubble_scale if self.on_bubble else 1)
+        real = (BLIND_SB_REALIZE if pos == "SB" else 1) * BLIND_CALLER_REALIZE ** callers
+        equity = BLIND_EQUITY.get(opener, BLIND_EQUITY["LJ"])  # BB의 레이즈(림퍼 아이솔레이션)는 중반 오픈처럼 본다
+        return hands | {h for h, e in equity.items() if e * blind_realization(h, e) * real >= need}
+
     def _preflop(self, state: State) -> None:
         s = self.playing
         player = state.actor_index
@@ -555,7 +598,8 @@ class StyleBot:
                 raise_by((3 + callers) * top_bet)  # 콜러가 없으면 3배
             elif s.scared and top_bet > SCARED_RAISE * stack:
                 self._fold_or_check(state)
-            elif hand in self._range("vs_open.call", group):
+            elif hand in (self._blind_call(state, pos, group, opener, callers) if pos in ("SB", "BB")
+                          else self._range("vs_open.call", group)):
                 if pos == "BB" and stack <= SHORT_BB * bb and self._chance(s.short_fold):
                     self._fold_or_check(state)
                 elif self._chance(s.loose_raise):
