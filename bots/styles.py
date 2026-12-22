@@ -350,6 +350,7 @@ RANGE_SCALES = {
     "vs_3bet.raise": ("raise_scale", False), "vs_3bet.call": ("call_scale", False),
     "vs_4bet.raise": ("raise_scale", False), "vs_4bet.call": ("call_scale", False),
     "short.push": ("push_scale", False), "short.call": ("push_scale", False),
+    "limp.sb": ("open_scale", True), "short.push_sb": ("push_scale", False),
 }
 
 
@@ -567,8 +568,9 @@ class StyleBot:
         def raise_by(amount):
             self._raise_to(state, amount)
 
+        steal = pos == "SB" and raises == limpers == 0  # 앞이 모두 폴드해 BB 한 명만 남았다(블라인드 대 블라인드)
         if self._depth == PUSH:
-            if hand not in self._range("short.push" if raises == 0 else "short.call"):
+            if hand not in self._range("short.call" if raises else "short.push_sb" if steal else "short.push"):
                 self._fold_or_check(state)
             elif raises and stack > effective_stack(state, player):
                 state.check_or_call()  # 상대가 짧아서 푸시폴드다. 내가 더 깊으면 올인을 다시 하지 않고 콜만 한다.
@@ -579,6 +581,9 @@ class StyleBot:
                 raise_by((DEPTHS[self._depth]["open_bb"] + limpers) * bb)  # 아이솔레이션
             elif not limpers and pos != "BB" and hand in self._range("open", pos):
                 raise_by(DEPTHS[self._depth]["open_bb"] * bb)
+            elif steal and hand in style_range(replace(s, open_scale=max(s.open_scale, BLIND_CALL_FLOOR)), "limp.sb", "",
+                                               self.on_bubble, self._depth):
+                state.check_or_call()  # 컴플리트: 이미 반을 냈으니 타이트한 성향도 BLIND_CALL_FLOOR보다 덜 좁히지 않는다
             elif hand in self._range("limp.call"):
                 if pos != "BB" and self._chance(s.loose_raise):
                     raise_by((DEPTHS[self._depth]["open_bb"] + limpers) * bb)

@@ -197,6 +197,29 @@ class BlindDefenseTest(unittest.TestCase):
         self.assertEqual(self.bb_action(TAG, "Kh5c", open_to=1000), "Folding")
         self.assertEqual(self.bb_action(TAG, "Kh5c", opener=2), "Folding")
 
+    def sb_action(self, style, hand, stack=20000):
+        """9인 100/200(앤티 없음)에서 앞이 모두 폴드한 뒤 SB(0번)의 행동."""
+        game = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)
+        state = game([stack] * 9, 9)
+        for i in range(9):
+            state.deal_hole(hand if i == 0 else ["", "3c3d", "4c4d", "5c5d", "6c6d", "7c7d", "8c8d", "9c9d", "TcTd"][i])
+        while state.actor_index != 0:
+            state.fold()
+        before = len(state.operations)
+        StyleBot(style, random.Random(0)).act(state)
+        return type(state.operations[before]).__name__
+
+    def test_sb_steals_or_completes_when_folded_to(self):
+        # 블라인드 대 블라인드: K7o는 레이즈, J6o는 0.5BB를 더 내고 들어가고, 72o만 접는다. 닛도 A5o·T8o는 들어간다
+        self.assertEqual(self.sb_action(TAG, "Kh7c"), "CompletionBettingOrRaisingTo")
+        self.assertEqual(self.sb_action(TAG, "Jh6c"), "CheckingOrCalling")
+        self.assertEqual(self.sb_action(NIT, "Ah5c"), "CheckingOrCalling")
+        self.assertEqual(self.sb_action(NIT, "Th8c"), "CheckingOrCalling")
+        self.assertEqual(self.sb_action(TAG, "7h2c"), "Folding")
+        # 10BB 푸시폴드: SB에서는 K5o도 올인한다
+        action = self.sb_action(TAG, "Kh5c", stack=2000)
+        self.assertEqual(action, "CompletionBettingOrRaisingTo")
+
     def test_equity_table_covers_open_ranges(self):
         # ranges.toml의 오픈 자리마다 169가지 핸드 에쿼티가 있다(자리를 더하면 python -m bots.blind_equity로 다시 만든다)
         from bots.ranges import HANDS, RANGES
