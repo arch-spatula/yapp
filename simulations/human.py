@@ -25,7 +25,7 @@ def cards_text(cards) -> str:
 MIDDLE_POSITIONS = {
     1: ["CO"],
     2: ["HJ", "CO"],
-    3: ["UTG/LJ", "HJ", "CO"],  # 6인 UTG는 레인지로는 로우잭(LJ) 자리다
+    3: ["LJ", "HJ", "CO"],  # 6인 첫 자리는 로우잭(LJ)이라 부른다(레인지도 LJ 자리)
     4: ["UTG", "LJ", "HJ", "CO"],
     5: ["UTG", "UTG+1", "LJ", "HJ", "CO"],
     6: ["UTG", "UTG+1", "UTG+2", "LJ", "HJ", "CO"],
