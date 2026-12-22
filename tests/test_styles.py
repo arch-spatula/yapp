@@ -353,24 +353,51 @@ class SavvyPostflopTest(unittest.TestCase):
         self.assertIn("CompletionBettingOrRaisingTo", moves)
 
     def test_small_bet_on_dry_flop_and_big_on_wet(self):
-        # 탑페어(AK)로 베팅할 때 마른 보드 K72 레인보우는 1/3 팟, 젖은 보드 KT9 투톤은 3/4 팟
-        sizes = {}
+        # 프리플랍 레이저(버튼, 1번)가 BB의 체크를 받고 탑페어(AK)로 C벳: 마른 K72 레인보우는 1/3 팟, 젖은 KT9 투톤은 3/4 팟
+        sizes, pots = {}, {}
         for board in ("Kc7s2h", "KhTh9c"):
             for seed in range(30):
-                kind, amount = decide(TAG, flop_state(["AdKd", "3s4s"], board), seed)
+                state = flop_state(["3s4s", "AdKd"], board)
+                state.check_or_call()
+                pots[board] = state.total_pot_amount
+                kind, amount = decide(TAG, state, seed)
                 if kind == "CompletionBettingOrRaisingTo":
                     sizes[board] = amount
                     break
-        pot = flop_state(["AdKd", "3s4s"], "Kc7s2h").total_pot_amount
-        self.assertAlmostEqual(sizes["Kc7s2h"], pot / 3, delta=100)
-        self.assertAlmostEqual(sizes["KhTh9c"], pot * 3 / 4, delta=100)
+        self.assertAlmostEqual(sizes["Kc7s2h"], pots["Kc7s2h"] / 3, delta=100)
+        self.assertAlmostEqual(sizes["KhTh9c"], pots["KhTh9c"] * 3 / 4, delta=100)
+
+    def ip_flop(self, style, seed, board="Kc7s2h"):
+        state = flop_state(["3s4s", "AdKd"], board)
+        state.check_or_call()  # BB 체크 → 프리플랍 레이저(버튼)의 차례
+        return decide(style, state, seed)[0]
 
     def test_traps_top_pair_on_dry_flop_sometimes(self):
-        moves = {decide(TAG, flop_state(["AdKd", "3s4s"], "Kc7s2h"), seed)[0] for seed in range(40)}
+        moves = {self.ip_flop(TAG, seed) for seed in range(40)}
         self.assertEqual(moves, {"CompletionBettingOrRaisingTo", "CheckingOrCalling"})
         # 숙련되지 않은 성향(피쉬)은 늘 같은 기준으로 친다
-        self.assertEqual({decide(FISH, flop_state(["AdKd", "3s4s"], "Kc7s2h"), seed)[0] for seed in range(40)},
-                         {"CompletionBettingOrRaisingTo"})
+        self.assertEqual({self.ip_flop(FISH, seed) for seed in range(40)}, {"CompletionBettingOrRaisingTo"})
+
+    def test_checks_to_the_aggressor(self):
+        # BB(0번, 프리플랍 콜러)는 탑페어여도 레이저에게 체크하고 벳이 오면 콜한다. 셋은 체크레이즈한다
+        for hand, answer in (("AdKd", "CheckingOrCalling"), ("KdKh", "CompletionBettingOrRaisingTo")):
+            moves = {decide(TAG, flop_state([hand, "3s4s"], "Kc7s2h"), seed)[0] for seed in range(20)}
+            self.assertEqual(moves, {"CheckingOrCalling"})
+            state = flop_state([hand, "3s4s"], "Kc7s2h")
+            state.check_or_call()
+            state.complete_bet_or_raise_to(400)
+            self.assertEqual(decide(TAG, state)[0], answer)
+        # 레이저가 플랍을 체크로 넘겼으면 턴에 먼저 벳(프로브)한다
+        def turn():
+            state = flop_state(["AdKd", "3s4s"], "Kc7s2h")
+            state.check_or_call()
+            state.check_or_call()
+            state.deal_board("5d")
+            return state
+        self.assertIn("CompletionBettingOrRaisingTo", {decide(TAG, turn(), seed)[0] for seed in range(20)})
+        # 동크 벳 습관(피쉬 + 동크 베터)은 그대로다
+        self.assertIn("CompletionBettingOrRaisingTo",
+                      {decide(DONK_BETTOR, flop_state(["AdKd", "3s4s"], "Kc7s2h"), seed)[0] for seed in range(20)})
 
     def test_bluffs_less_multiway(self):
         # 프리플랍 레이저가 에어로 C벳하는 빈도: 헤즈업보다 3인 팟에서 적다

@@ -515,6 +515,17 @@ def _lone_shover(state: State) -> int | None:
     return None if state.stacks[shover] or called else shover
 
 
+def previous_aggressor(state: State) -> int | None:
+    """지난 스트리트에서 마지막으로 베팅·레이즈한 플레이어(플랍이면 프리플랍 레이저). 아무도 안 했으면 None."""
+    previous = current = None
+    for operation in state.operations:
+        if isinstance(operation, BoardDealing):
+            previous, current = current, None
+        elif isinstance(operation, CompletionBettingOrRaisingTo):
+            current = operation.player_index
+    return previous
+
+
 def street_actions(state: State) -> list[tuple[int, bool]]:
     """지금 스트리트에서 행동한 (플레이어, 베팅·레이즈였는지) 순서. 폴드는 뺀다."""
     actions = []
@@ -821,6 +832,8 @@ class StyleBot:
                 self._raise_to(state, bet if value else self._bluff_bet(state, bet))
             elif trapping or dry_trap:
                 state.check_or_call()  # 마른 플랍의 트랩: 탑페어는 팟 조절, 트립스 이상은 체크레이즈·턴을 노린다
+            elif s.savvy and previous_aggressor(state) not in (None, player) and previous_aggressor(state) in state.actor_indices:
+                state.check_or_call()  # 공격자에게 체크한다(동크 벳은 약한 플레이어의 습관). 강한 패는 벳이 오면 체크레이즈한다
             elif strength >= 1 and self._chance(s.check_raise):
                 self._check_raise = (id(state), street)
                 state.check_or_call()
