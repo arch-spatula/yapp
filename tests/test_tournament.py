@@ -203,3 +203,35 @@ class HomeGameStyleTest(unittest.TestCase):
         self.assertEqual(sizes, {1000, 2000, 3000})
         bot = StyleBot(replace(BEGINNER, chip_bluff=0), random.Random(0))
         self.assertEqual(bot._bluff_bet(SimpleNamespace(total_pot_amount=3700), 2467), 2467)
+
+
+class ShowdownHandTest(unittest.TestCase):
+    def test_made_hand_and_hole_cards_used(self):
+        # 쇼다운 족보와 내 카드를 몇 장 썼는지(보드 그대로·1장·2장). 보드가 다 깔리기 전에는 표시하지 않는다
+        from pokerkit import Card
+        from simulations.web import made_hand
+        board = list(Card.parse("AhAdKcKs7d"))
+        self.assertEqual(made_hand(list(Card.parse("3c4d")), board)["text"], "A·K 투 페어 · 보드 그대로")
+        made = made_hand(list(Card.parse("Qc4d")), board)
+        self.assertEqual((made["text"], made["best"], made["unused"]), ("A·K 투 페어 · 1장 사용", ["Ah", "Ad", "Kc", "Ks", "Qc"], ["4d"]))
+        self.assertEqual(made_hand(list(Card.parse("7c7s")), board)["text"], "7·A 풀하우스 · 2장 사용")
+        self.assertIsNone(made_hand(list(Card.parse("7c7s")), board[:3]))
+        self.assertEqual(made_hand(Card.parse("7c7s"), iter(board))["unused"], [])  # 게임 상태는 제너레이터로 준다
+        # 보드 페어에 A 키커: A는 쓰고 4는 내린다(이미지의 A4 원 페어)
+        made = made_hand(list(Card.parse("4sAs")), list(Card.parse("9cJs5s9hTh")))
+        self.assertEqual((made["name"], made["best"], made["unused"]), ("9 원 페어", ["9c", "9h", "As", "Js", "Th"], ["4s"]))
+        self.assertEqual(made_hand(list(Card.parse("5c9h")), list(Card.parse("Ah2d3c4sKd")))["best"], ["5c", "4s", "3c", "2d", "Ah"])
+
+    def test_kickers_only_when_same_hand_name(self):
+        # 같은 이름의 족보끼리만 승부가 갈린 키커까지 붙인다. 찹(다섯 장이 같음)이나 이름이 다르면 붙이지 않는다
+        from pokerkit import Card
+        from simulations.web import add_kickers, made_hand
+        board = list(Card.parse("AsKs8s2s3d"))
+        mades = [made_hand(list(Card.parse(h)), board) for h in ("Qs3c", "Js4d", "7c7d")]
+        add_kickers(mades)
+        self.assertEqual([m["name"] for m in mades], ["A 하이 플러시 (K·Q 키커)", "A 하이 플러시 (K·J 키커)", "7 원 페어"])
+        board = list(Card.parse("KsQd9h4c2s"))
+        mades = [made_hand(list(Card.parse(h)), board) for h in ("KhJc", "KcJd")]
+        add_kickers(mades)
+        self.assertEqual([m["name"] for m in mades], ["K 원 페어", "K 원 페어"])
+
