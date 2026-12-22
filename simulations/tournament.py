@@ -27,7 +27,7 @@ ANIMALS = (
     "🦁사자 🐮소 🐷돼지 🐸개구리 🐵원숭이 🐔닭 🐧펭귄 🐦참새 🦆오리 🦅독수리 "
     "🦉부엉이 🦇박쥐 🐺늑대 🐗멧돼지 🐴말 🐝꿀벌 🐢거북 🐍뱀 🐙문어 🦀게 "
     "🐊악어 🦒기린 🐘코끼리 🦛하마 🦓얼룩말 🦘캥거루 🦔고슴도치 "
-    "🦦수달 🦥나무늘보"
+    "🦦수달 🦥나무늘보 🦌사슴 🐑양 🐐염소 🦜앵무새 🦩플라밍고 🦭물범 🦈상어 🐌달팽이"
 ).split()
 
 
@@ -177,6 +177,8 @@ def run_tournament(structure: dict, bots: dict, rng: random.Random, record: list
         for player in alive:
             if hasattr(bots[player], "bubble"):
                 bots[player].bubble(on_bubble)
+            if hasattr(bots[player], "field"):  # 사람 화면: 남은 인원·상금 순위
+                bots[player].field(len(alive), len(players), paid)
         if addon and not addon_done and level >= addon["at_level"]:
             for player in alive:
                 if not getattr(bots[player], "wants_addon", lambda: True)():
@@ -257,14 +259,14 @@ def make_bots(count: int, rng: random.Random, opponents: list[str] | None = None
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="봇 토너먼트를 진행하고 PHH로 저장합니다.")
     parser.add_argument("structure", help="simulations/structures/*.toml")
-    parser.add_argument("--players", type=int, help="참가 인원 (기본: 한 테이블)")
+    parser.add_argument("--players", type=int, help="참가 인원 (기본: 구조 파일의 players, 없으면 한 테이블)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--human", metavar="이름", help="이 이름으로 직접 참여")
     args = parser.parse_args()
 
     structure = load_structure(args.structure)
     rng = random.Random(args.seed)
-    players = args.players or structure["seats"]
+    players = args.players or structure.get("players", structure["seats"])
     bots = make_bots(players - 1 if args.human else players, rng, structure.get("opponents"))
     if args.human:
         bots[args.human] = HumanPlayer(args.human)

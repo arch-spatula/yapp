@@ -133,7 +133,11 @@ class WebPlayer(HumanPlayer):
         self.hub = hub
         self.title = title
         self.state = None
+        self.left = None  # 토너먼트: (남은 인원, 전체 인원, 상금 받는 순위)
         super().__init__(name, ask=self._ask, say=lambda line: None)  # 진행은 화면의 steps로 보여 준다
+
+    def field(self, left: int, entries: int, paid: int) -> None:
+        self.left = (left, entries, paid)
 
     def hand_start(self, names: list[str], state: State) -> None:
         self.names = names
@@ -176,9 +180,10 @@ class WebPlayer(HumanPlayer):
         bb = max(state.blinds_or_straddles)
         dead_sb = dead_small_blind(state.blinds_or_straddles)
 
-        def who(i):
+        def who(i):  # seat·stack·bet: 이 행동 직후 그 자리(화면이 행동을 하나씩 재생하는 데 쓴다)
             return {"name": "나" if self.names[i] == self.name else self.names[i],
-                    "position": position(i, len(self.names), dead_sb), "me": self.names[i] == self.name}
+                    "position": position(i, len(self.names), dead_sb), "me": self.names[i] == self.name,
+                    "seat": i, "stack": state.starting_stacks[i] - put[i], "bet": street_bet[i]}
 
         def bbs(amount):
             return f"{round(amount / bb, 1):g}BB"
@@ -189,7 +194,12 @@ class WebPlayer(HumanPlayer):
         street_bet = [0] * len(self.names)  # 이번 스트리트에 낸 칩
         bet_open = True  # 프리플랍은 블라인드가 베팅이라 첫 베팅도 레이즈다
         out = [{"kind": "street", "text": "프리플랍"}]
+        forced = True  # 앤티·블라인드를 다 낼 때까지
         for op in state.operations:
+            if forced and isinstance(op, (Folding, CheckingOrCalling, CompletionBettingOrRaisingTo, BoardDealing)):
+                forced = False  # 첫 행동 직전: 블라인드를 낸 상태가 재생의 시작 화면이다
+                out[0].update(starting=list(state.starting_stacks), stacks=[a - b for a, b in zip(state.starting_stacks, put)],
+                              bets=list(street_bet))
             if isinstance(op, BoardDealing):
                 out.append({"kind": "street", "text": next(streets, "보드"), "cards": [repr(c) for c in op.cards]})
                 street_bet = [0] * len(self.names)
@@ -199,7 +209,7 @@ class WebPlayer(HumanPlayer):
             elif isinstance(op, BlindOrStraddlePosting):
                 put[op.player_index] += op.amount
                 street_bet[op.player_index] += op.amount
-            elif isinstance(op, Folding):
+            if isinstance(op, Folding):
                 out.append({**who(op.player_index), "kind": "fold", "text": "폴드"})
             elif isinstance(op, CheckingOrCalling):
                 put[op.player_index] += op.amount
@@ -265,6 +275,7 @@ class WebPlayer(HumanPlayer):
         return {
             "title": self.title,
             "blinds": blinds_text(state),
+            "field": dict(zip(("left", "entries", "paid"), self.left)) if self.left else None,
             "seats": seats,
             "board": [repr(c) for c in state.get_board_cards(0)],
             "pot": state.total_pot_amount,
@@ -353,7 +364,7 @@ if __name__ == "__main__":
     rng = random.Random(args.seed)
     hub = Hub()
     cash = structure["format"] == "cash"
-    players = structure["seats"] if cash else (args.players or structure["seats"])
+    players = structure["seats"] if cash else (args.players or structure.get("players", structure["seats"]))
     bots = make_bots(players - 1, rng, structure.get("opponents"))
     bots[args.name] = WebPlayer(args.name, hub, structure["name"])
 

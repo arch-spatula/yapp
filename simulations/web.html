@@ -54,6 +54,13 @@
   .seat .won { display: block; color: #fff; background: #1f8a4c; border-radius: 5px; padding: 0 3px; font-weight: 700; white-space: nowrap; margin-top: 2px; }
   .chip { position: absolute; transform: translate(-50%, -50%); font-size: 12px; font-weight: 700; color: #111; background: #f5f0e1; border-radius: 9px; padding: 0 7px; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .chip.allin { background: #c0392b; color: #fff; }
+  /* 이번 스트리트에 각 자리가 마지막으로 한 행동(상용 게임처럼 자리 위 말풍선). 방금 한 행동은 튀어나온다 */
+  .seat .act { position: absolute; left: 50%; bottom: calc(100% + 3px); transform: translateX(-50%); font-size: 11.5px; font-weight: 800; white-space: nowrap;
+               border-radius: 9px; padding: 1px 8px; background: #3a4552; color: #e8f5ec; box-shadow: 0 2px 6px #0008; }
+  .seat .act.call { background: #2e8b57; color: #fff; }
+  .seat .act.raise { background: #c0392b; color: #fff; }
+  .seat .act.fresh { animation: pop .35s ease-out; }
+  @keyframes pop { 0% { transform: translateX(-50%) scale(.4); opacity: 0; } 70% { transform: translateX(-50%) scale(1.15); opacity: 1; } 100% { transform: translateX(-50%) scale(1); } }
   .button-d { position: absolute; transform: translate(-50%, -50%); width: 20px; height: 20px; border-radius: 50%; background: #fff; color: #111; font-size: 12px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
   .card { display: inline-flex; align-items: center; justify-content: center; height: 30px; min-width: 30px; padding: 0 5px; border-radius: 4px;
           background: #f4f1ea; color: #111; font-weight: 700; font-size: 17px; line-height: 1; }
@@ -163,7 +170,9 @@ function render() {
   document.getElementById("stage").hidden = done;
   document.querySelector("main").style.gridTemplateRows = done ? "auto auto" : "";
   document.querySelector("main").style.alignContent = done ? "start" : "";
-  document.getElementById("blinds").textContent = view.blinds ? "블라인드 " + view.blinds : "";
+  const f = view.field;  // 토너먼트: 남은 인원
+  document.getElementById("blinds").textContent = (view.blinds ? "블라인드 " + view.blinds : "") +
+    (f ? ` · 남은 인원 ${f.left}/${f.entries}명 · ITM ${f.paid}위` : "");
   const stage = document.getElementById("stage");
   stage.querySelectorAll(".seat, .chip, .button-d").forEach(el => el.remove());
   const bb = bbOf(view.blinds);
@@ -219,8 +228,15 @@ function render() {
   const myMade = me >= 0 ? seats[me].made : null;  // 쇼다운에서만 있다
   hand.replaceChildren(...(mine ? mine.map(c => outCard(card(c), myMade, c)) : []));
   const place = (el, [x, y]) => { el.style.left = x + "%"; el.style.top = y + "%"; stage.append(el); };
+  // 이번 스트리트에서 자리마다 마지막 행동(공개·팟 획득은 자리에 따로 보인다)
+  const acts = {};
+  (view.steps || []).forEach(st => {
+    if (st.kind === "street") Object.keys(acts).forEach(k => delete acts[k]);
+    else if (["fold", "call", "raise"].includes(st.kind) && st.seat !== undefined) acts[st.seat] = st;
+  });
   seats.forEach((s, i) => {
     const el = document.createElement("div");
+    el.dataset.i = i;
     el.className = "seat" + (s.actor ? " actor" : "") + (s.me ? " me" : "") + (s.folded ? " folded" : "") + (s.name === editing ? " editing" : "") + (s.won ? " winner" : "");
     const name = document.createElement("b");
     name.textContent = `${s.name} · ${s.position}`;
@@ -254,9 +270,14 @@ function render() {
       el.append(tag);
       el.onclick = () => { editing = s.name; draft = label || ""; showRare = false; render(); };
     }
+    if (acts[i] && !s.won) {
+      const act = acts[i];
+      el.append(Object.assign(document.createElement("span"), { className: `act ${act.kind}` + (i === fresh ? " fresh" : ""), textContent: act.text }));
+    }
     place(el, seatPoint(i, seats.length, me, 1));
     if (s.bet) {
       const chip = document.createElement("span");
+      chip.dataset.i = i;
       chip.className = "chip" + (s.stack === 0 ? " allin" : "");
       chip.textContent = (s.stack === 0 ? "올인 " : "") + s.bet.toLocaleString();
       place(chip, seatPoint(i, seats.length, me, 0.55));
@@ -358,7 +379,7 @@ function renderControls() {
     done.append(standings, revealTable());
     box.append(t, done);
   } else {
-    const t = document.createElement("div"); t.className = "text"; t.textContent = "다른 테이블이 진행 중입니다…";
+    const t = document.createElement("div"); t.className = "text"; t.textContent = p.kind === "replay" ? "진행 중…" : "다른 테이블이 진행 중입니다…";
     box.append(t);
   }
 }
@@ -459,10 +480,77 @@ async function send(text) {
   await fetch("/answer", { method: "POST", body: JSON.stringify({ version: view.version, text }) });
 }
 
+// 행동 재생: 봇들은 내 차례 사이에 한꺼번에 행동하므로, 새로 생긴 진행(steps)을 하나씩 화면에 다시 그린다.
+// 자리마다 행동 말풍선, 콜·레이즈는 칩이 자리에서 앞으로 날아가고, 스트리트가 바뀌면 칩이 팟으로 모인 뒤 보드가 깔린다.
+let fresh = -1;  // 방금 행동한 자리(말풍선이 튀어나온다)
+const PACE = { fold: 450, call: 650, raise: 750, show: 700, street: 750 };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function frameAt(next, k) {  // next 판에서 처음 k개 진행까지만 일어난 화면
+  const st0 = next.steps[0];
+  const seats = next.seats.map((s, i) => ({ ...s, stack: st0.stacks[i], bet: st0.bets[i], folded: false, actor: false, won: 0, made: null,
+                                            cards: s.me ? s.cards : null }));
+  let board = [];
+  next.steps.slice(0, k).forEach(st => {
+    if (st.kind === "street" && st.cards) { board = board.concat(st.cards); seats.forEach(s => s.bet = 0); }
+    else if (st.kind === "fold") seats[st.seat].folded = true;
+    else if (st.kind === "call" || st.kind === "raise") Object.assign(seats[st.seat], { stack: st.stack, bet: st.bet });
+    else if (st.kind === "show" && st.cards) seats[st.seat].cards = st.cards;
+  });
+  const pot = seats.reduce((sum, s, i) => sum + st0.starting[i] - s.stack, 0);
+  return { ...next, seats, board, pot, winners: [], steps: next.steps.slice(0, k), prompt: { kind: "replay" } };
+}
+
+function fly(el, from, ms) {  // el을 화면 좌표 from(px)에서 제자리로
+  const to = el.getBoundingClientRect();
+  const base = getComputedStyle(el).transform;
+  el.animate([{ transform: `translate(${from.x - to.x - to.width / 2}px, ${from.y - to.y - to.height / 2}px) ${base}`, opacity: .4 },
+              { transform: base, opacity: 1 }], { duration: ms, easing: "ease-out" });
+}
+const center = el => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+
+async function replay(old, next) {
+  const steps = next.steps || [], prev = old.steps || [];
+  if (old.version < 0 || !steps.length || !steps[0].starting || !next.seats) return;
+  const same = prev.length && prev.length <= steps.length && JSON.stringify(prev) === JSON.stringify(steps.slice(0, prev.length));
+  const start = same ? prev.length + 1 : 1;  // 새로 생긴 진행부터. 새 판이면 블라인드를 낸 화면부터
+  const stage = document.getElementById("stage");
+  for (let k = start; k <= steps.length; k++) {
+    const st = steps[k - 1];
+    if (st.kind === "win") break;  // 팟 획득은 마지막 화면이 보여 준다
+    if (k > start && st.kind === "street") {  // 칩을 팟으로 모은다
+      const pot = center(document.getElementById("pot").textContent ? document.getElementById("pot") : document.getElementById("board"));
+      stage.querySelectorAll(".chip").forEach(c => { const r = center(c);
+        c.animate([{ transform: "translate(-50%, -50%)" }, { transform: `translate(calc(-50% + ${pot.x - r.x}px), calc(-50% + ${pot.y - r.y}px))`, opacity: 0 }],
+                  { duration: 300, easing: "ease-in", fill: "forwards" }); });
+      await sleep(300);
+    }
+    fresh = st.seat ?? -1;
+    view = frameAt(next, k);
+    if (st.seat !== undefined) view.seats[st.seat].actor = true;
+    render();
+    const seat = stage.querySelector(`.seat[data-i="${st.seat}"]`);
+    if ((st.kind === "call" || st.kind === "raise") && seat) {
+      const chip = stage.querySelector(`.chip[data-i="${st.seat}"]`);
+      if (chip) fly(chip, center(seat), 380);
+    } else if (st.kind === "fold" && seat) {
+      seat.animate([{ opacity: 1, filter: "none" }, { opacity: .4, filter: "grayscale(1)" }], { duration: 350 });
+    } else if (st.kind === "street" && st.cards && k > 1) {
+      const cards = [...document.querySelectorAll("#board .slot")].slice(-st.cards.length);
+      cards.forEach((c, j) => c.animate([{ transform: "translateY(-24px) rotateY(90deg)", opacity: 0 }, { transform: "none", opacity: 1 }],
+                                        { duration: 320, delay: j * 120, easing: "ease-out", fill: "backwards" }));
+    } else if (st.kind === "show" && seat) {
+      seat.querySelectorAll(".shown .card").forEach((c, j) => c.animate([{ transform: "rotateY(90deg)" }, { transform: "none" }], { duration: 300, delay: j * 100, fill: "backwards" }));
+    }
+    await sleep(st.me && st.kind !== "show" ? 250 : PACE[st.kind] || 500);  // 내 행동은 짧게
+  }
+  fresh = -1;
+}
+
 async function poll() {
   try {
     const next = await (await fetch("/view")).json();
-    if (next.version !== view.version) { view = next; pending = false; render(); }
+    if (next.version !== view.version) { const old = view; await replay(old, next); view = next; pending = false; render(); }
     else if (JSON.stringify(next.labels) !== JSON.stringify(view.labels) && editing === null) { view.labels = next.labels; render(); }
   } catch (e) {}
   setTimeout(poll, 250);
