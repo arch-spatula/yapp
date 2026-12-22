@@ -40,6 +40,12 @@ BLIND_REALIZE = (0.9, 0.8, 0.7)
 BLIND_SB_REALIZE = 0.85
 BLIND_CALLER_REALIZE = 0.9
 BLIND_CALL_FLOOR = 0.7
+# 짧은 올인 받기(가정값): 푸시폴드 구간에서 한 명이 올인하고 아직 콜러가 없으면, 푸시 레인지 상대 에쿼티
+# (blind_equity.json의 push, SB가 올인했으면 push_sb)가 콜 가격 이상이면 콜한다. 올인이라 실현율은 1이다.
+# 푸시 배율이 낮은 성향일수록 더 높은 에쿼티를 요구한다. 올인한 사람을 SHOVE_COVER배 이상 덮으면 탈락시키려고
+# 가격보다 SHOVE_BUST_EDGE만큼 모자란 핸드도 콜하고(라이브의 "잘라내기"), 버블에서도 사리지 않는다.
+SHOVE_COVER = 3
+SHOVE_BUST_EDGE = 0.04
 
 
 def blind_realization(hand: str, equity: float) -> float:
@@ -459,6 +465,16 @@ def _preflop_actions(state: State) -> tuple[int, int, int, int, list[int]]:
     return raises, limpers, callers, full, raisers
 
 
+def _lone_shover(state: State) -> int | None:
+    """프리플랍에서 한 명만 베팅했고 그게 올인이며 아직 아무도 콜하지 않았으면 그 플레이어(짧은 올인 포함)."""
+    bets = [k for k, op in enumerate(state.operations) if isinstance(op, CompletionBettingOrRaisingTo)]
+    if len(bets) != 1:
+        return None
+    shover = state.operations[bets[0]].player_index
+    called = any(isinstance(op, CheckingOrCalling) for op in state.operations[bets[0]:])
+    return None if state.stacks[shover] or called else shover
+
+
 def street_actions(state: State) -> list[tuple[int, bool]]:
     """지금 스트리트에서 행동한 (플레이어, 베팅·레이즈였는지) 순서. 폴드는 뺀다."""
     actions = []
@@ -538,6 +554,19 @@ class StyleBot:
     def _range(self, key: str, sub: str = "") -> frozenset[str]:
         return style_range(self.playing, key, sub, self.on_bubble, self._depth)
 
+    def _shove_call(self, state: State, player: int, shover: int, hand: str) -> bool:
+        """짧은 올인 하나를 받았을 때 콜할지: 팟오즈로 판단한다(SHOVE_COVER 설명)."""
+        s = self.playing
+        to_call = state.checking_or_calling_amount
+        price = to_call / (state.total_pot_amount + to_call)
+        need = price / s.push_scale ** 0.5 if s.push_scale else 1
+        if state.stacks[player] + state.bets[player] >= SHOVE_COVER * state.bets[shover]:
+            need -= SHOVE_BUST_EDGE
+        elif self.on_bubble:
+            need /= s.bubble_scale
+        table = "push_sb" if seat_position(state, shover) in ("SB", "BTN/SB") else "push"
+        return BLIND_EQUITY[table][hand] >= need or hand in self._range("short.call")
+
     def _blind_call(self, state: State, pos: str, group: str, opener: str, callers: int) -> frozenset[str]:
         """블라인드에서 오픈을 받았을 때의 콜 레인지: 팟오즈로 받는다(BLIND_EQUITY 설명)."""
         s = self.playing
@@ -570,9 +599,14 @@ class StyleBot:
 
         steal = pos == "SB" and raises == limpers == 0  # 앞이 모두 폴드해 BB 한 명만 남았다(블라인드 대 블라인드)
         if self._depth == PUSH:
-            if hand not in self._range("short.call" if raises else "short.push_sb" if steal else "short.push"):
+            shover = _lone_shover(state)
+            if shover is not None:
+                play = self._shove_call(state, player, shover, hand)
+            else:
+                play = hand in self._range("short.call" if raises else "short.push_sb" if steal else "short.push")
+            if not play:
                 self._fold_or_check(state)
-            elif raises and stack > effective_stack(state, player):
+            elif (raises or shover is not None) and stack > effective_stack(state, player):
                 state.check_or_call()  # 상대가 짧아서 푸시폴드다. 내가 더 깊으면 올인을 다시 하지 않고 콜만 한다.
             else:
                 raise_by(stack)

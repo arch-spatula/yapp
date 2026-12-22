@@ -220,10 +220,36 @@ class BlindDefenseTest(unittest.TestCase):
         action = self.sb_action(TAG, "Kh5c", stack=2000)
         self.assertEqual(action, "CompletionBettingOrRaisingTo")
 
-    def test_equity_table_covers_open_ranges(self):
-        # ranges.toml의 오픈 자리마다 169가지 핸드 에쿼티가 있다(자리를 더하면 python -m bots.blind_equity로 다시 만든다)
-        from bots.ranges import HANDS, RANGES
-        self.assertEqual(set(styles.BLIND_EQUITY), set(RANGES["open"]))
+    def vs_shove(self, style, hand, shove_bb, stack_bb=100, bubble=False):
+        """9인 100/200에서 CO(7번)가 shove_bb BB로 올인하고 버튼(8번, stack_bb BB)이 받는 행동."""
+        game = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)
+        stacks = [20000] * 9
+        stacks[7], stacks[8] = shove_bb * 200, stack_bb * 200
+        state = game(stacks, 9)
+        for i in range(9):
+            state.deal_hole(hand if i == 8 else ["2c2d", "3c3d", "4c4d", "5c5d", "6c6d", "7c7d", "8c8d", "9c9d", ""][i])
+        while state.actor_index != 8:
+            state.complete_bet_or_raise_to(shove_bb * 200) if state.actor_index == 7 else state.fold()
+        bot = StyleBot(style, random.Random(0))
+        bot.bubble(bubble)
+        before = len(state.operations)
+        bot.act(state)
+        return type(state.operations[before]).__name__
+
+    def test_calls_short_shoves_by_pot_odds(self):
+        # 3BB 올인에는 A7o, 2BB 올인에는 K6o도 콜하고, 10BB 올인에는 같은 K6o를 접는다(덮는 쪽 여유를 줘도 모자라다)
+        self.assertEqual(self.vs_shove(TAG, "Ah7c", 3), "CheckingOrCalling")
+        self.assertEqual(self.vs_shove(TAG, "Kh6c", 2), "CheckingOrCalling")
+        self.assertEqual(self.vs_shove(TAG, "Kh6c", 10), "Folding")
+        # 깊게 덮는 쪽은 버블 닛이라도 버블에서 AKo로 짧은 올인을 받는다. 덮지 못하면 버블에서 사린다
+        self.assertEqual(self.vs_shove(BUBBLE_NIT, "AhKc", 3, bubble=True), "CheckingOrCalling")
+        self.assertEqual(self.vs_shove(BUBBLE_NIT, "Ah9c", 8, stack_bb=12, bubble=True), "Folding")
+
+    def test_equity_table_covers_open_and_push_ranges(self):
+        # 오픈 자리와 푸시 레인지마다 169가지 핸드 에쿼티가 있다(레인지를 바꾸면 python -m bots.blind_equity로 다시 만든다)
+        from bots.blind_equity import TARGETS
+        from bots.ranges import HANDS
+        self.assertEqual(set(styles.BLIND_EQUITY), set(TARGETS))
         for table in styles.BLIND_EQUITY.values():
             self.assertEqual(set(table), set(HANDS))
         self.assertGreater(styles.BLIND_EQUITY["BTN"]["A8o"], styles.BLIND_EQUITY["UTG"]["A8o"])  # 넓은 레인지 상대로 더 높다
