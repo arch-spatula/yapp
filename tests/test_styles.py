@@ -655,3 +655,114 @@ class OpponentReadTest(unittest.TestCase):
         self.assertEqual(self.bets(BALANCED_REG, "7d6d", normal), 0)
         self.assertEqual(self.bets(BALANCED_REG, "7d6d", station), 100)
         self.assertLess(self.bets(BALANCED_REG, "6s3s", station), self.bets(BALANCED_REG, "6s3s", normal))
+
+
+class OpponentReadStage2Test(unittest.TestCase):
+    """2단계 관찰: 프리플랍 참여율(타이트), 체크레이즈, 쇼다운에 공개된 리버 벳(블러퍼·정직·폴라 사이즈)."""
+
+    def test_hand_notes(self):
+        # BB(0번)가 플랍 체크레이즈, 리버에 팟 크기 벳(오버벳)으로 에어(72)를 쇼다운했다
+        state = flop_state(["7h2c", "AsKd"], "Ks9c4d")
+        state.check_or_call()
+        state.complete_bet_or_raise_to(400)
+        state.complete_bet_or_raise_to(1200)
+        state.check_or_call()
+        for card in ("5d", "6h"):
+            state.deal_board(card)
+            if card == "5d":
+                state.check_or_call()
+                state.check_or_call()
+        state.complete_bet_or_raise_to(state.total_pot_amount)
+        state.check_or_call()
+        notes = styles.hand_notes(state)
+        self.assertEqual((notes["vpip"], notes["check_raise"], notes["river_bets"]), ({0, 1}, [(0, True)], {0: True}))
+        self.assertEqual(notes["shown"][0], ["7h", "2c"])
+        bot = StyleBot(TAG, random.Random(0))
+        bot.hand_start(["bb", "btn"], state)
+        bot.hand_over(state)
+        note = bot.notes["bb"]
+        self.assertEqual((note["cr"], note["river_shown"], note["river_air"], note["big_air"]), (1, 1, 1, 1))
+
+    def test_tags_from_notes(self):
+        from collections import Counter
+        bot = StyleBot(TAG, random.Random(0))
+        bot.notes = {
+            "nit": Counter(hands=30, vpip=3), "loose": Counter(hands=30, vpip=12),
+            "cr": Counter(cr_chances=6, cr=2), "bluffer": Counter(river_shown=2, river_air=1),
+            "honest": Counter(river_shown=3), "polar": Counter(big_shown=2, big_air=1, big_value=1),
+        }
+        self.assertEqual({n: bot.tags(n) for n in bot.notes}, {
+            "nit": {styles.TAG_TIGHT}, "loose": set(), "cr": {styles.TAG_CHECK_RAISER}, "bluffer": {styles.TAG_BLUFFER},
+            "honest": {styles.TAG_HONEST}, "polar": {styles.TAG_POLAR}})
+
+    def preflop_bot(self, holes, actions, notes):
+        from collections import Counter
+        state = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)([20000] * 9, 9)
+        for hole in holes:
+            state.deal_hole(hole)
+        for action in actions:
+            state.fold() if action == "f" else state.complete_bet_or_raise_to(int(action))
+        bot = StyleBot(TAG, random.Random(0))
+        bot.hand_start([f"p{i}" for i in range(9)], state)
+        bot.notes = {name: Counter(note) for name, note in notes.items()}
+        before = len(state.operations)
+        bot.act(state)
+        return type(state.operations[before]).__name__
+
+    def test_steals_wider_against_tight_blinds(self):
+        # 버튼(8번) TAG의 87o는 오픈 레인지 밖이지만 두 블라인드가 모두 타이트하면 스틸한다
+        holes = ["2c3d", "4h5s", "Ks2d", "Qc3h", "Jd4c", "Th2s", "9c3s", "6d2h", "8h7c"]
+        tight = {"hands": 30, "vpip": 3}
+        self.assertEqual(self.preflop_bot(holes, ["f"] * 6, {}), "Folding")
+        self.assertEqual(self.preflop_bot(holes, ["f"] * 6, {"p0": tight, "p1": tight}), "CompletionBettingOrRaisingTo")
+        self.assertEqual(self.preflop_bot(holes, ["f"] * 6, {"p0": tight}), "Folding")  # BB는 타이트하지 않다
+
+    def test_respects_tight_three_bet(self):
+        # 버튼이 44로 오픈하고 BB가 3벳: 보통은 콜, 타이트한 BB의 3벳이면 접는다
+        holes = ["2c3d", "Ks2d", "Qc3h", "Jd4c", "Th2s", "9c3s", "6d2h", "8h7c", "4h4s"]
+        actions = ["f"] * 6 + ["600", "f", "1800"]
+        self.assertEqual(self.preflop_bot(holes, actions, {}), "CheckingOrCalling")
+        self.assertEqual(self.preflop_bot(holes, actions, {"p1": {"hands": 30, "vpip": 3}}), "Folding")
+
+    def river_bot(self, hand, bet_share, note, style=TAG):
+        # BB(0번)인 봇이 체크로 리버까지 가서 체크, 버튼이 팟의 bet_share배를 벳했다. 버튼에 대한 관찰은 note
+        from collections import Counter
+        state = flop_state([hand, "3s4s"], "Kc7s2h")
+        for card in ("Td", "Jh"):
+            state.check_or_call()
+            state.check_or_call()
+            state.deal_board(card)
+        state.check_or_call()
+        state.complete_bet_or_raise_to(int(state.total_pot_amount * bet_share))
+        bot = StyleBot(style, random.Random(0))
+        bot.hand_start(["bb", "btn"], state)
+        bot.notes = {"btn": Counter(note)}
+        before = len(state.operations)
+        bot.act(state)
+        return type(state.operations[before]).__name__
+
+    def test_river_reads(self):
+        # 세컨드 페어(7)는 큰 리버 벳에 접지만 블러퍼에게는 받고, 폴라 사이즈의 오버벳도 받는다
+        self.assertEqual(self.river_bot("7d6c", 1.0, {}), "Folding")
+        self.assertEqual(self.river_bot("7d6c", 1.0, {"river_shown": 2, "river_air": 1}), "CheckingOrCalling")
+        self.assertEqual(self.river_bot("7d6c", 1.5, {"big_shown": 2, "big_air": 1, "big_value": 1}), "CheckingOrCalling")
+        # 탑페어(K)는 큰 리버 벳에 콜하지만 정직한 상대의 벳에는 접는다
+        self.assertEqual(self.river_bot("Kd8c", 1.0, {}), "CheckingOrCalling")
+        self.assertEqual(self.river_bot("Kd8c", 1.0, {"river_shown": 3}), "Folding")
+
+    def test_respects_check_raiser(self):
+        # 레이저(버튼)가 탑페어로 C벳하고 BB의 체크레이즈를 받았다: 보통은 콜, 체크레이즈 많은 상대면 접는다
+        from collections import Counter
+        def respond(note):
+            state = flop_state(["3s4s", "AdKd"], "Kc7s2h")
+            state.check_or_call()
+            state.complete_bet_or_raise_to(400)
+            state.complete_bet_or_raise_to(1200)
+            bot = StyleBot(TAG, random.Random(0))
+            bot.hand_start(["bb", "btn"], state)
+            bot.notes = {"bb": Counter(note)}
+            before = len(state.operations)
+            bot.act(state)
+            return type(state.operations[before]).__name__
+        self.assertEqual(respond({}), "CheckingOrCalling")
+        self.assertEqual(respond({"cr_chances": 4, "cr": 2}), "Folding")

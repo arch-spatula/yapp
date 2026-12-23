@@ -12,8 +12,8 @@ from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 
-from pokerkit import (BoardDealing, CheckingOrCalling, CompletionBettingOrRaisingTo, Folding, Label, StandardHighHand,
-                      State)
+from pokerkit import (AntePosting, BlindOrStraddlePosting, BoardDealing, CheckingOrCalling, CompletionBettingOrRaisingTo,
+                      Folding, HoleCardsShowingOrMucking, Label, StandardHighHand, State)
 
 from bots.ranges import RANGES, chen, hand_class, parse, scale, vs_3bet_key
 from simulations.hand import CHIP_UNIT, CHIPS, chip_unit
@@ -79,6 +79,17 @@ TAG_OVERFOLD, TAG_STATION = "과폴드", "콜링 스테이션"
 OVERFOLD_AT, STATION_AT = 0.6, 0.25  # 이 폴드율 이상이면 과폴드, 이하면 콜링 스테이션
 OVERFOLD_BLUFF = 0.6  # 과폴드에게는 에어로도 이 확률(× savvy)까지 벳한다(모든 스트리트)
 STATION_BLUFF_CUT = 0.9  # 콜링 스테이션에게는 이 확률(× savvy)로 블러프·세미블러프를 접고, 약한 페어도 턴·리버에 밸류 벳한다
+# 상대 관찰 2단계: 프리플랍 참여율, 체크레이즈, 쇼다운에 공개된 리버 벳. 한 상대를 보는 판은 40~50판쯤이라
+# 공개된 리버 벳·체크레이즈 기회는 몇 번뿐이다. 실제 레귤러처럼 한두 번의 쇼다운으로 읽되 조금 더 빠르게 잡았다.
+TAG_TIGHT, TAG_CHECK_RAISER, TAG_BLUFFER, TAG_HONEST, TAG_POLAR = "타이트", "체크레이즈 많음", "블러퍼", "정직", "폴라 사이즈"
+TIGHT_HANDS, TIGHT_VPIP = 25, 0.15  # 이만큼 본 판에서 VPIP가 이하면 타이트
+STEAL_WIDEN = 0.5  # 뒤에 남은 사람이 모두 타이트하면 오픈 레인지를 (1 + 이만큼 × savvy)배로 넓힌다
+TIGHT_RESPECT = 0.4  # 타이트한 사람의 3벳에는 계속 가는 레인지를 이만큼(× savvy) 좁힌다
+CHECK_RAISES, CHECK_RAISE_AT = 2, 0.25  # 체크레이즈를 이만큼 이상, 체크한 뒤 벳을 받은 기회의 이 비율 이상 했으면 체크레이즈 많음
+TRAP_RESPECT = 0.5  # 체크레이즈 많은 상대에게는 블러프를 이만큼(× savvy) 줄이고, 그의 레이즈에 탑페어로 버티지 않는다
+BLUFFER_SHOWN, BLUFFER_AT = 2, 0.5  # 쇼다운에 공개된 리버 벳이 이만큼 이상이고 에어(hand_strength 0)가 이 비율 이상이면 블러퍼(페어로 받는다)
+HONEST_SHOWN = 3  # 공개된 리버 벳이 이만큼 이상인데 에어가 한 번도 없으면 정직(큰 리버 벳에 탑페어도 접는다)
+POLAR_SHOWN = 2  # 공개된 리버 오버벳이 이만큼 이상이고 에어와 투페어 이상이 각각 있으면 폴라 사이즈(오버벳을 페어로 받는다)
 SB_FLAT_TO_3BET = 0.3  # SB에서 앞에 콜러 없이 오픈을 받으면 3벳 아니면 폴드: 콜하던 핸드 중 강한 이만큼(콤보)을 3벳으로 올린다
 RIVER_FOLD_BET = 2 / 3  # 리버에서 팟의 이만큼 이상 벳을 받으면 약한 페어는 접는다(봇의 리버 벳은 밸류 위주다)
 
@@ -135,6 +146,11 @@ KICKER_ONLY = {0, 1, 3, 7}  # 보드와 같은 등급이면 키커 차이뿐인 
 
 
 def made_strength(state: State, player: int) -> int:
+    """지금 상태에서 player의 hand_strength."""
+    return hand_strength([repr(c) for c in state.hole_cards[player]], [repr(c) for c in state.get_board_cards(0)])
+
+
+def hand_strength(hole: list[str], board: list[str]) -> int:
     """내 카드가 보탠 족보 등급(0=하이카드 ~ 8=스트레이트 플러시).
 
     보드만으로 만든 족보보다 낫지 않으면 0이다. 보드 5장이 다 깔리면 실제 족보 값으로 비교해서,
@@ -142,14 +158,13 @@ def made_strength(state: State, player: int) -> int:
     투 페어 보드에서는 내 카드가 페어를 이뤄 투 페어가 바뀌었을 때만 인정한다.
     보드 페어 위의 페어·투 페어는 한 등급 내린다.
     """
-    hand = state.get_hand(player, 0, 0)
+    hand = StandardHighHand.from_game("".join(hole), "".join(board))
     strength = LABEL_ORDER.index(hand.entry.label)
-    board = [repr(c) for c in state.get_board_cards(0)]
     board_hand = StandardHighHand("".join(board)) if len(board) == 5 else None
     board_label = LABEL_ORDER.index(board_hand.entry.label) if board_hand else board_strength(board)
     if strength == board_label == 2:
         pairs = {rank for rank, count in Counter(repr(c)[0] for c in hand.cards).items() if count == 2}
-        if not pairs & {repr(c)[0] for c in state.hole_cards[player]}:
+        if not pairs & {c[0] for c in hole}:
             return 0
     elif strength == board_label and (board_hand is None or strength in KICKER_ONLY or hand <= board_hand):
         return 0
@@ -550,19 +565,53 @@ def previous_aggressor(state: State) -> int | None:
 
 def faced_bets(state: State) -> list[tuple[int, bool]]:
     """포스트플랍에서 벳·레이즈를 받고 행동한 (플레이어, 접었는가) 목록. 상대 관찰에 쓴다."""
-    result, bets, flop = [], {}, False
-    for operation in state.operations:
-        if isinstance(operation, BoardDealing):
-            flop, bets = True, {}
-        elif flop and isinstance(operation, (Folding, CheckingOrCalling, CompletionBettingOrRaisingTo)):
-            i = operation.player_index
-            if max(bets.values(), default=0) > bets.get(i, 0):
-                result.append((i, isinstance(operation, Folding)))
-            if isinstance(operation, CompletionBettingOrRaisingTo):
-                bets[i] = operation.amount
-            elif isinstance(operation, CheckingOrCalling):
-                bets[i] = bets.get(i, 0) + operation.amount
-    return result
+    return hand_notes(state)["faced"]
+
+
+def hand_notes(state: State) -> dict:
+    """끝난 판에서 누구나 볼 수 있는 정보(상대 관찰용).
+
+    faced: 포스트플랍에서 벳·레이즈를 받고 행동한 (플레이어, 접었는가)
+    vpip: 프리플랍에 자발적으로 칩을 넣은(콜·레이즈) 플레이어
+    check_raise: 포스트플랍에서 체크한 뒤 같은 스트리트에서 벳을 받은 (플레이어, 체크레이즈했는가)
+    river_bets: 리버의 마지막 벳·레이즈 {플레이어: 벳 전 팟 이상(오버벳)인가}
+    shown: 쇼다운에서 공개한 카드 {플레이어: ['As', 'Kd']}
+    """
+    notes = {"faced": [], "vpip": set(), "check_raise": [], "river_bets": {}, "shown": {}}
+    bets, pot, street, checked = {}, 0, 0, set()
+    for op in state.operations:
+        if isinstance(op, BoardDealing):
+            street, bets, checked = street + 1, {}, set()
+        elif isinstance(op, AntePosting):
+            pot += op.amount
+        elif isinstance(op, BlindOrStraddlePosting):
+            pot += op.amount
+            bets[op.player_index] = op.amount
+        elif isinstance(op, HoleCardsShowingOrMucking) and op.hole_cards:
+            notes["shown"][op.player_index] = [repr(c) for c in op.hole_cards]
+        elif isinstance(op, (Folding, CheckingOrCalling, CompletionBettingOrRaisingTo)):
+            i = op.player_index
+            level = max(bets.values(), default=0)
+            facing = level > bets.get(i, 0)
+            raising = isinstance(op, CompletionBettingOrRaisingTo)
+            if street == 0 and not isinstance(op, Folding) and (facing or raising):
+                notes["vpip"].add(i)
+            if street and facing:
+                notes["faced"].append((i, isinstance(op, Folding)))
+                if i in checked:
+                    notes["check_raise"].append((i, raising))
+                    checked.discard(i)
+            if street and not facing and isinstance(op, CheckingOrCalling):
+                checked.add(i)
+            if raising:
+                if street == 3:
+                    notes["river_bets"][i] = op.amount - level >= pot
+                pot += op.amount - bets.get(i, 0)
+                bets[i] = op.amount
+            elif isinstance(op, CheckingOrCalling):
+                pot += op.amount
+                bets[i] = bets.get(i, 0) + op.amount
+    return notes
 
 
 def street_actions(state: State) -> list[tuple[int, bool]]:
@@ -589,6 +638,7 @@ class StyleBot:
         self._drew = False  # 이번 판 턴에 드로우(아웃 8개 이상)가 있었다
         self._names = None  # 이번 판의 자리별 이름(hand_start)
         self.reads: dict[str, list[int]] = {}  # 상대 이름 → [포스트플랍에서 받은 벳, 그중 폴드]
+        self.notes: dict[str, Counter] = {}  # 상대 이름 → 2단계 관찰(본 판, VPIP, 체크레이즈, 공개된 리버 벳)
 
     def hand_start(self, names: list[str], state: State) -> None:
         self._names = names
@@ -600,6 +650,22 @@ class StyleBot:
             return None
         rate = (folded + READ_PRIOR * READ_WEIGHT) / (faced + READ_WEIGHT)
         return TAG_OVERFOLD if rate >= OVERFOLD_AT else TAG_STATION if rate <= STATION_AT else None
+
+    def tags(self, name: str) -> set[str]:
+        """관찰한 상대의 모든 태그(1단계 tag와 2단계 TAG_TIGHT·TAG_CHECK_RAISER·TAG_BLUFFER·TAG_HONEST·TAG_POLAR)."""
+        n = self.notes.get(name, Counter())
+        found = {self.tag(name)} - {None}
+        if n["hands"] >= TIGHT_HANDS and n["vpip"] <= TIGHT_VPIP * n["hands"]:
+            found.add(TAG_TIGHT)
+        if n["cr"] >= CHECK_RAISES and n["cr"] >= CHECK_RAISE_AT * n["cr_chances"]:
+            found.add(TAG_CHECK_RAISER)
+        if n["river_shown"] >= BLUFFER_SHOWN and n["river_air"] >= BLUFFER_AT * n["river_shown"]:
+            found.add(TAG_BLUFFER)
+        if n["river_shown"] >= HONEST_SHOWN and not n["river_air"]:
+            found.add(TAG_HONEST)
+        if n["big_shown"] >= POLAR_SHOWN and n["big_air"] and n["big_value"]:
+            found.add(TAG_POLAR)
+        return found
 
     @property
     def playing(self) -> Style:
@@ -618,6 +684,26 @@ class StyleBot:
                 read = self.reads.setdefault(self._names[i], [0, 0])
                 read[0] += 1
                 read[1] += folded
+            notes = hand_notes(state)
+            board = [repr(c) for c in state.get_board_cards(0)]
+            for i, name in enumerate(self._names):
+                note = self.notes.setdefault(name, Counter())
+                note["hands"] += 1
+                note["vpip"] += i in notes["vpip"]
+            for i, raised in notes["check_raise"]:
+                note = self.notes[self._names[i]]
+                note["cr_chances"] += 1
+                note["cr"] += raised
+            for i, big in notes["river_bets"].items():
+                if i in notes["shown"] and len(board) == 5:
+                    strength = hand_strength(notes["shown"][i], board)
+                    note = self.notes[self._names[i]]
+                    note["river_shown"] += 1
+                    note["river_air"] += strength == 0
+                    if big:
+                        note["big_shown"] += 1
+                        note["big_air"] += strength == 0
+                        note["big_value"] += strength >= 2
         if self.tilt_hands:
             self.tilt_hands -= 1
         if self.style.tilt and self._seat is not None:
@@ -714,6 +800,12 @@ class StyleBot:
             return replace(s, call_scale=s.call_scale * (1 - BUBBLE_CAUTION * s.savvy))
         return s
 
+    def _steal_wide(self, state: State, player: int) -> bool:
+        """숙련된 성향이 앞이 모두 폴드한 자리에서, 뒤에 남은 사람이 모두 타이트하다고 관찰했다(블라인드 스틸을 넓힌다)."""
+        behind = [i for i in state.actor_indices if i != player]
+        return bool(self._now.savvy and self._names and behind
+                    and all(TAG_TIGHT in self.tags(self._names[i]) for i in behind))
+
     def _position_call(self, state: State, player: int, group: str, opener: int, callers: int) -> frozenset[str]:
         """블라인드가 아닌 자리에서 오픈을 받았을 때의 콜 레인지. 숙련된 성향은 깊으면 임플라이드 오즈 콜을 더한다(IMPLIED_BEHIND)."""
         hands = self._range("vs_open.call", group)
@@ -787,7 +879,8 @@ class StyleBot:
         elif raises == 0:
             if hand in self._range("limpers.raise") and (limpers or pos == "BB"):
                 raise_by((DEPTHS[self._depth]["open_bb"] + limpers) * bb)  # 아이솔레이션
-            elif not limpers and pos != "BB" and hand in self._range("open", pos):
+            elif not limpers and pos != "BB" and (hand in self._range("open", pos) or (
+                    self._steal_wide(state, player) and hand in scale(self._range("open", pos), 1 + STEAL_WIDEN * s.savvy))):
                 raise_by(DEPTHS[self._depth]["open_bb"] * bb)
             elif steal and hand in style_range(replace(s, open_scale=max(s.open_scale, BLIND_CALL_FLOOR)), "limp.sb", "",
                                                self.on_bubble, self._depth):
@@ -846,7 +939,9 @@ class StyleBot:
             else:  # 오픈과 3벳을 콜드로 받았다: 콜드 4벳·콜드콜은 아주 좁다
                 four_bet, flat = self._range("tree.raise", "cold_4bet"), self._range("tree.call", "cold_4bet")
             if s.savvy and callers and effective_stack(state, player) >= OVERCALL_DEPTH * state.checking_or_calling_amount:
-                flat = flat | self._range("overcall.call")  # 3벳에 콜러가 있다: 팟오즈·임플라이드 오즈로 오버콜
+                flat = flat | self._range("overcall.call")
+            if s.savvy and self._names and TAG_TIGHT in self.tags(self._names[raisers[1]]):
+                flat = scale(flat, 1 - TIGHT_RESPECT * s.savvy)  # 타이트한 사람의 3벳은 강하다  # 3벳에 콜러가 있다: 팟오즈·임플라이드 오즈로 오버콜
             if hand in four_bet:
                 raise_by(2.2 * top_bet)
             elif hand in flat and not (s.scared and top_bet > SCARED_RAISE * stack):
@@ -894,12 +989,15 @@ class StyleBot:
         if s.savvy and opponents > 1:  # 멀티웨이에서는 블러프를 줄인다
             bluff *= MULTIWAY_BLUFF ** (opponents - 1)
             semi_bluff *= MULTIWAY_BLUFF ** (opponents - 1)
-        # 헤즈업이면 관찰한 상대의 태그로 노린다: 과폴드에게는 블러프를 늘리고, 콜링 스테이션에게는 블러프를 접고 얇게 밸류 벳한다
+        # 헤즈업이면 관찰한 상대의 태그로 노린다: 과폴드에게는 블러프를 늘리고, 콜링 스테이션에게는 블러프를 접고 얇게 밸류 벳한다.
+        # 체크레이즈 많은 상대에게는 블러프를 줄인다(체크 레인지에 강한 패가 있다)
         rival = next((i for i, status in enumerate(state.statuses) if status and i != player), None)
-        tag = self.tag(self._names[rival]) if s.savvy and opponents == 1 and self._names else None
-        if tag == TAG_OVERFOLD:
+        marks = self.tags(self._names[rival]) if s.savvy and opponents == 1 and self._names else set()
+        if TAG_OVERFOLD in marks:
             bluff = max(bluff, OVERFOLD_BLUFF * s.savvy)
-        no_bluff = tag == TAG_STATION and self._chance(STATION_BLUFF_CUT * s.savvy)
+        if TAG_CHECK_RAISER in marks:
+            bluff *= 1 - TRAP_RESPECT * s.savvy
+        no_bluff = TAG_STATION in marks and self._chance(STATION_BLUFF_CUT * s.savvy)
         if no_bluff:
             bluff = semi_bluff = 0
         to_call = state.checking_or_calling_amount
@@ -912,7 +1010,7 @@ class StyleBot:
             donk_spot = raiser not in (None, player) and raiser in state.actor_indices
             # 약한 페어(세컨드 페어 이하·언더페어): 턴·리버에서 벳하면 더 나쁜 패는 접고 더 좋은 패만 받으니 쇼다운 가치로 체크한다
             weak_pair = (s.savvy and street >= 2 and strength == 1 and not top_pair and not overpair and outs < 8
-                         and tag != TAG_STATION)
+                         and TAG_STATION not in marks)
             dry_trap = s.savvy and street == 1 and opponents == 1 and dry_flop(cards) and (
                 (top_pair and self._chance(DRY_TRAP * s.savvy)) or (strength >= 3 and self._chance(SET_TRAP * s.savvy)))
             if donk_spot and self._chance(s.donk):
@@ -957,9 +1055,12 @@ class StyleBot:
                     and self._chance(FLOAT * s.savvy * (1 - call_down)))  # call_down으로 이미 따라가는 성향(균형형)은 덜 더한다
         # 내 벳이 처음 레이즈를 받았을 때만(재레이즈·턴·리버 레이즈는 밸류 위주라 좁게 받는다). vs_raise를 정한 성향(유리대포)은 그대로 접는다
         hold_vs_raise = (s.savvy and street == 1 and len(bettors) == 2 and s.vs_raise is None
-                         and (top_pair or overpair or outs >= 8))
-        weak_river = (s.savvy and street == 3 and strength == 1 and not top_pair and not overpair
-                      and bet_share >= RIVER_FOLD_BET and s.river_call_down is None)
+                         and (top_pair or overpair or outs >= 8) and TAG_CHECK_RAISER not in marks)
+        # 리버 벳: 블러퍼(폴라 사이즈의 오버벳 포함)에게는 페어로 받고, 정직한 사람의 큰 벳에는 탑페어도 접는다
+        catch = s.savvy and street == 3 and strength >= 1 and (
+            TAG_BLUFFER in marks or (TAG_POLAR in marks and bet_share >= 1))
+        weak_river = (s.savvy and street == 3 and strength == 1 and not overpair and bet_share >= RIVER_FOLD_BET
+                      and s.river_call_down is None and (not top_pair or TAG_HONEST in marks) and not catch)
 
         def fold_or_sunk_call():  # 많이 넣은 판은 아까워서 따라간다
             if sunk and self._chance(s.sunk_cost):
@@ -988,7 +1089,7 @@ class StyleBot:
             self._raise_to(state, max(state.bets) * 3)  # 드로우로 세미블러프 레이즈(먼저 체크했으면 체크레이즈)
         elif weak_river and not draw_ok:
             fold_or_sunk_call()
-        elif strength >= s.call_strength or draw_ok or floating or self.rng.random() < call_down:
+        elif strength >= s.call_strength or draw_ok or floating or catch or self.rng.random() < call_down:
             if pot_odds <= CRY_ODDS and strength <= s.call_strength and self._chance(s.no_commit):
                 state.fold()  # 싸게 따라갈 수 있는데 패가 약해 보여 접는다
             else:
