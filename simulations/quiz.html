@@ -42,7 +42,7 @@
   .street-mark { font-size: 12px; font-weight: 700; color: var(--accent); margin-left: 4px; }
   .options { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
   .options button { font-size: 14px; padding: 6px 14px; }
-  .options button.fold { background: #3a4552; } .options button.passive { background: var(--call); } .options button.aggr { background: var(--raise); }
+  .options button.fold { background: #3a4552; } .options button.passive { background: var(--call); } .options button.aggr { background: var(--raise); } .options button.aggr.jam { background: var(--jam); }
   .options button.on { outline: 3px solid #fff; outline-offset: 1px; }
   /* 제출 뒤: 보기마다 모델 빈도, 정답(가장 많이 하는 액션·추천 크기)은 금색 테두리 */
   .options button:disabled.answer { opacity: 1; box-shadow: 0 0 0 3px var(--accent); }
@@ -298,7 +298,7 @@ function renderAsk() {
       // 제출 뒤 정답 표시: 벳·레이즈 빈도는 추천 크기 버튼에만, 체크·콜·폴드는 각자. 가장 많이 하는 액션이 정답
       const a = graded && spot.answer, shows = a && (c.key !== "aggr" || c.token === (a.size_token || spot.choices.find(x => x.key === "aggr").token));
       const answer = shows && c.key === a.best;
-      return el("button", { className: c.key + (choice === c.token ? " on" : "") + (answer ? " answer" : ""), disabled: done,
+      return el("button", { className: c.key + (c.token === "a" ? " jam" : "") + (choice === c.token ? " on" : "") + (answer ? " answer" : ""), disabled: done,
                             onclick: () => { choice = c.token; renderAsk(); } },
                 sized(c.label), ...(shows ? [el("small", {}, (answer ? "★ 정답 · " : "") + `빈도 ${pct(a.freq[c.key] || 0)}`)]
                                     : a && (a.size_close || []).includes(c.token) ? [el("small", {}, "괜찮은 크기")] : []));
