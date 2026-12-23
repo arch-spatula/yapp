@@ -24,7 +24,7 @@ from functools import cache, lru_cache
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from bots.ranges import GRID, ORDER, RANGES, RANKS, chen, combos, parse, scale
+from bots.ranges import GRID, ORDER, RANGES, RANKS, chen, combos, parse, scale, vs_3bet_key
 from bots.styles import (BALANCED_REG, BASE_STYLES, DEPTHS, FISH, GLASS_CANNON, LAG, MANIAC, NIT, OPENER_GROUP, PUSH,
                          SEATS_FROM_BUTTON, SQUEEZE_PER_CALLER, STATION, TAG, TIGHT_PASSIVE, TRAITS, WHALE, Style,
                          combine, depth_label, stack_depth, style_range, vs_open_key)
@@ -317,6 +317,11 @@ def node_table(path: str) -> tuple[frozenset, frozenset, frozenset]:
     return raise_ - bluff, bluff, parse(data.get("call", ""))
 
 
+def vs_3bet_side(opener: Seat, three_bettor: Seat) -> str:
+    """오프너가 3벳을 받았을 때의 표 이름: 자기 오픈 레인지로 만든 자리별 표(봇과 같다)."""
+    return vs_3bet_key(opener.key, "IP" if opener.index > three_bettor.index else "OOP")
+
+
 def node(seat: Seat, raisers: list[str], callers: int, by_name: dict) -> tuple[str, str, float]:
     """seat이 raisers만큼 레이즈를 받았을 때 쓰는 표: (표 경로, 상황 이름, 오버콜 배율). 레이즈가 없으면 ('open', …)."""
     level = len(raisers)
@@ -331,7 +336,7 @@ def node(seat: Seat, raisers: list[str], callers: int, by_name: dict) -> tuple[s
             return f"squeeze.{group}|vs_open.{sub}", f"스퀴즈 (콜러 {callers}명)", OVERCALL_PER_CALLER ** callers
         return f"vs_open.{sub}", "오픈을 받음", 1.0
     if level == 2 and mine == [1]:
-        return f"vs_3bet.{'IP' if seat.index > last.index else 'OOP'}", "3벳을 받음", 1.0
+        return f"vs_3bet.{vs_3bet_side(seat, last)}", "3벳을 받음", 1.0
     if mine and mine[-1] == level - 1:
         return f"tree.{ {3: 'vs_4bet', 4: 'vs_5bet'}.get(level, 'vs_6bet') }", f"{level + 1}벳을 받음", 1.0
     return ("tree.cold_4bet" if level == 2 else "tree.cold_5bet"), f"콜드로 {level + 1}벳을 받음", 1.0
@@ -358,7 +363,7 @@ def read_width(seat: Seat, level: int, raisers: list[str], by_name: dict, depth:
         sub = vs_open_key(by_name[raisers[0]].key, seat.key)
         keys = [("vs_open.raise", sub)] + ([("vs_open.call", sub)] if part == "continue" else [])
         return ratio(seat.read, keys, depth)
-    side = "IP" if seat.index > by_name[raisers[-1]].index else "OOP"
+    side = vs_3bet_side(seat, by_name[raisers[-1]])
     keys = [("vs_3bet.raise", side)] + ([("vs_3bet.call", side)] if part == "continue" else [])
     return ratio(seat.read, keys, depth)
 

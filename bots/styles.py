@@ -15,7 +15,7 @@ from pathlib import Path
 from pokerkit import (BoardDealing, CheckingOrCalling, CompletionBettingOrRaisingTo, Label, StandardHighHand,
                       State)
 
-from bots.ranges import RANGES, chen, hand_class, parse, scale
+from bots.ranges import RANGES, chen, hand_class, parse, scale, vs_3bet_key
 from simulations.hand import CHIP_UNIT, CHIPS, chip_unit
 from simulations.human import dead_small_blind
 
@@ -791,7 +791,8 @@ class StyleBot:
             acted = any(isinstance(op, (CheckingOrCalling, CompletionBettingOrRaisingTo)) and op.player_index == player
                         for op in state.operations)
             if acted:  # 오픈했거나 오픈에 콜했다가 3벳을 받았다
-                four_bet, flat = self._range("vs_3bet.raise", side), self._range("vs_3bet.call", side)
+                table = vs_3bet_key(seat_position(state, raisers[0]), side) if raisers[0] == player else side
+                four_bet, flat = self._range("vs_3bet.raise", table), self._range("vs_3bet.call", table)
             else:  # 오픈과 3벳을 콜드로 받았다: 콜드 4벳·콜드콜은 아주 좁다
                 four_bet, flat = self._range("tree.raise", "cold_4bet"), self._range("tree.call", "cold_4bet")
             if s.savvy and callers and effective_stack(state, player) >= OVERCALL_DEPTH * state.checking_or_calling_amount:
