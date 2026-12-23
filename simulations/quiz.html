@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>yapp 스팟 문제</title>
 <style>
-  :root { --bg: #14181d; --panel: #1d232b; --text: #e8edf2; --muted: #93a1b0; --good: #2e8b57; --ok: #d4ac0d; --bad: #c0392b; --accent: #f2c14e; --raise: #c0392b; --call: #2e8b57; --bluff: #e67e22; }
+  :root { --bg: #14181d; --panel: #1d232b; --text: #e8edf2; --muted: #93a1b0; --good: #2e8b57; --ok: #d4ac0d; --bad: #c0392b; --accent: #f2c14e; --raise: #c0392b; --call: #2e8b57; --bluff: #e67e22; --jam: #7b1d14; --jam-bluff: #a14f0c; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, "Noto Sans KR", sans-serif; }
   main { max-width: 1000px; margin: 0 auto; padding: 16px; }
@@ -384,12 +384,13 @@ function stackText() {
 
 function chart() {
   // 이 스팟에서 내 자리 레인지의 핸드별 빈도. 내 핸드 칸을 노랗게 두르고, 칸에 마우스를 올리면 빈도를 보인다.
-  const a = spot.answer, word = spot.board.length ? ["벳", "체크·콜"] : ["레이즈", "콜"];
+  const a = spot.answer, word = [a.jam ? "올인" : spot.board.length ? "벳" : "레이즈", spot.board.length ? "체크·콜" : "콜"];
+  const [vc, bc] = a.jam ? ["var(--jam)", "var(--jam-bluff)"] : ["var(--raise)", "var(--bluff)"];  // 올인(셔브)은 진한 색
   const swatch = (color, text) => el("span", {}, el("i", { style: `background: ${color}` }), text);
   const cells = a.grid.flat().map(hand => {
     const f = a.chart[hand], cell = el("div", { className: hand === spot.class ? "hero" : "" }, hand);
     if (f) {
-      const r = f[0] * 100, c = r + f[1] * 100, color = f[2] ? "var(--bluff)" : "var(--raise)";
+      const r = f[0] * 100, c = r + f[1] * 100, color = f[2] ? bc : vc;
       cell.style.background = `linear-gradient(to right, ${color} ${r}%, var(--call) ${r}% ${c}%, #232a33 ${c}%)`;
       cell.classList.add("on");
       cell.title = `${hand}: ${word[0]} ${pct(f[0])} · ${word[1]} ${pct(f[1])} · 폴드 ${pct(Math.max(0, 1 - f[0] - f[1]))}`;
@@ -397,7 +398,7 @@ function chart() {
     return cell;
   });
   return [el("p", {}, `${spot.hero} 레인지 표 (내 핸드 ${spot.class} 노란 테두리)`), el("div", { className: "grid" }, ...cells),
-          el("div", { className: "legend" }, swatch("var(--raise)", `${word[0]}(밸류)`), swatch("var(--bluff)", `${word[0]}(블러프)`),
+          el("div", { className: "legend" }, swatch(vc, `${word[0]}(밸류)`), swatch(bc, `${word[0]}(블러프)`),
              swatch("var(--call)", word[1]), swatch("#232a33", "폴드"), el("span", {}, "흐린 칸: 이 줄에서 이미 빠진 핸드"))];
 }
 

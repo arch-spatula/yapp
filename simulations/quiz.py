@@ -323,7 +323,7 @@ def answer_of(rng: random.Random, data: dict, cls: str, combo: str, board: list,
                    "shape": open_data.get("shape", ""), "raise_pct": open_data.get("raise_pct"), "call_pct": open_data.get("call_pct"),
                    "ev": ev, "notes": data.get("notes", []),
                    # 해설의 레인지 표: 이 자리가 지금 들고 있을 핸드마다 [공격, 수동 빈도, 블러프인가] (13×13 순서는 grid)
-                   "grid": open_data["grid"],
+                   "grid": open_data["grid"], "jam": open_data.get("raise_jam", False),  # 차트의 공격이 올인이면 진한 색
                    "chart": {h: [round(st["raise"], 2), round(st["call"], 2), bool(st.get("bluff"))]
                              for h, w in own_range(open_data).items() if w > 0.001
                              for st in [open_data["strategy"].get(h, {"raise": 0.0, "call": 0.0})]},  # 전략에 없으면 폴드

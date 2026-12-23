@@ -112,6 +112,9 @@ class RangeViewTest(unittest.TestCase):
         self.assertEqual((deep["effective"], deep["raise_label"]), (50, "3벳 6"))
         self.assertEqual((short["effective"], short["raise_label"]), (15, "3벳 15"))
         self.assertEqual(range_view("size=6&start=50&line=f,f&stack=CO:15")["effective"], 15)  # CO 자신의 오픈: 내 스택이 작다
+        # 차트의 레이즈가 올인이면 화면에 알린다(진한 빨강으로 칠한다)
+        self.assertFalse(deep["raise_jam"])
+        self.assertTrue(range_view("size=6&start=100&line=f,f,r,r,f,f,r,r")["raise_jam"])  # 5벳을 받은 CO: 6벳은 올인뿐
         self.assertEqual(range_view("size=6&start=50&line=f&stack=CO:15")["effective"], 50)  # HJ 오픈: 남은 상대 중 가장 큰 50
 
     def test_postflop_with_a_push_fold_stack(self):

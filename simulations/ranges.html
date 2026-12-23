@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>yapp 레인지 표</title>
 <style>
-  :root { --bg: #14181d; --panel: #1d232b; --text: #e8edf2; --muted: #93a1b0; --raise: #c0392b; --bluff: #e67e22; --call: #2e8b57; --fold: #232a33; --accent: #f2c14e;
+  :root { --bg: #14181d; --panel: #1d232b; --text: #e8edf2; --muted: #93a1b0; --raise: #c0392b; --bluff: #e67e22; --jam: #7b1d14; --jam-bluff: #a14f0c; --call: #2e8b57; --fold: #232a33; --accent: #f2c14e;
           --c-strong: #c0392b; --c-top: #e67e22; --c-pair: #d4ac0d; --c-draw: #2e86c1; --c-air: #3a4552; }
   * { box-sizing: border-box; }
   /* 스크롤 없이 한 화면: 왼쪽에 경기 조건·라이브 테이블, 가운데에 액션 트리와 창 높이에 맞춘 표, 오른쪽에 보드 */
@@ -357,7 +357,8 @@ function cellStyle(hand) {
   if (data.actor) {
     const f = (data.strategy || {})[hand];
     if (!f) return "";
-    const r = f.raise * 100, c = r + f.call * 100, color = f.bluff ? "var(--bluff)" : "var(--raise)";
+    const r = f.raise * 100, c = r + f.call * 100;
+    const color = data.raise_jam ? (f.bluff ? "var(--jam-bluff)" : "var(--jam)") : (f.bluff ? "var(--bluff)" : "var(--raise)");  // 올인(셔브)은 진한 색
     return `linear-gradient(to right, ${color} ${r}%, var(--call) ${r}% ${c}%, var(--fold) ${c}%)`;
   }
   const w = data.ranges && data.ranges[data.focus] ? data.ranges[data.focus][hand] || 0 : 0;
@@ -460,8 +461,9 @@ function renderChart() {
   if (data.actor) {
     const raise = data.raise_label || "레이즈";
     const bluffs = Object.values(data.strategy || {}).some(f => f.bluff);  // 블러프가 있을 때만 블러프 칸을 보인다
-    legend.innerHTML = `<span><i style="background:var(--raise)"></i>${raise}${bluffs ? " (밸류)" : ""}</span>` +
-      (bluffs ? `<span><i style="background:var(--bluff)"></i>${raise} (블러프, EV+)</span>` : "") +
+    const [vc, bc] = data.raise_jam ? ["var(--jam)", "var(--jam-bluff)"] : ["var(--raise)", "var(--bluff)"];
+    legend.innerHTML = `<span><i style="background:${vc}"></i>${raise}${bluffs ? " (밸류)" : ""}</span>` +
+      (bluffs ? `<span><i style="background:${bc}"></i>${raise} (블러프, EV+)</span>` : "") +
       `<span><i style="background:var(--call)"></i>${data.call_label || "콜"}</span><span><i style="background:var(--fold)"></i>폴드</span>`;
   } else {
     legend.innerHTML = data.analysis && Object.keys(data.analysis.classes).length
