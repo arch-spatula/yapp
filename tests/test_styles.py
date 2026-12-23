@@ -374,6 +374,32 @@ class SavvyPostflopTest(unittest.TestCase):
         self.assertAlmostEqual(sizes["Kc7s2h"], pots["Kc7s2h"] / 3, delta=100)
         self.assertAlmostEqual(sizes["KhTh9c"], pots["KhTh9c"] * 3 / 4, delta=100)
 
+    def test_checks_weak_pair_on_later_streets(self):
+        # 레이저(버튼)가 플랍 A53에 C벳·콜을 받은 뒤 턴: 22(언더페어)는 A가 페어가 된 턴에도, 블랭크 턴에도 체크한다.
+        # 탑페어(AT)는 밸류 벳한다
+        def turn(hand, card, seed):
+            state = flop_state(["3dQc", hand], "5sAc3c")
+            state.check_or_call()
+            state.complete_bet_or_raise_to(300)
+            state.check_or_call()
+            state.deal_board(card)
+            state.check_or_call()
+            return decide(TAG, state, seed)[0]
+        for card in ("As", "8d"):
+            self.assertEqual({turn("2d2h", card, seed) for seed in range(30)}, {"CheckingOrCalling"})
+        self.assertEqual({turn("AdTd", "8d", seed) for seed in range(30)}, {"CompletionBettingOrRaisingTo"})
+
+    def test_small_bet_on_paired_flop(self):
+        # 페어 플랍(7♥7♣2♥)은 무늬가 둘이어도 1/3 팟으로 C벳한다
+        for seed in range(30):
+            state = flop_state(["3s4s", "AdAs"], "7h7c2h")
+            state.check_or_call()
+            pot = state.total_pot_amount
+            kind, amount = decide(TAG, state, seed)
+            if kind == "CompletionBettingOrRaisingTo":
+                break
+        self.assertAlmostEqual(amount, pot / 3, delta=100)
+
     def ip_flop(self, style, seed, board="Kc7s2h"):
         state = flop_state(["3s4s", "AdKd"], board)
         state.check_or_call()  # BB 체크 → 프리플랍 레이저(버튼)의 차례

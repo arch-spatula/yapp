@@ -67,7 +67,7 @@ BARREL = 0.5  # 플랍에 베팅했고 턴에 겁나는 카드(오버카드, 플
 MISSED_DRAW_BLUFF = 0.4  # 턴까지 드로우로 베팅했는데 리버에서 놓쳤으면 블러프할 확률
 DRY_TRAP = 0.3  # 헤즈업 마른 플랍(레인보우, 안 이어짐)에서 탑페어로 체크할 확률
 SET_TRAP = 0.4  # 같은 플랍에서 트립스 이상으로 체크(체크레이즈·턴 노림)할 확률
-DRY_BET, WET_BET = 1 / 3, 3 / 4  # 플랍 베팅 크기(팟 대비): 마른 보드는 작게, 젖은 보드는 크게
+DRY_BET, WET_BET = 1 / 3, 3 / 4  # 플랍 베팅 크기(팟 대비): 마른 보드와 페어 보드는 작게, 젖은 보드는 크게
 OVERBET, OVERBET_CHANCE = 1.25, 0.3  # 리버에서 트립스 이상이나 블러프로 오버벳할 크기와 확률
 
 
@@ -588,12 +588,15 @@ class StyleBot:
         return probability > 0 and self.rng.random() < probability
 
     def _bet(self, state: State, street: int, polar: bool) -> float:
-        """베팅 크기. 숙련된 성향은 플랍에서 마른 보드는 작게·젖은 보드는 크게, 리버에서 강한 패나 블러프는 가끔 오버벳한다."""
+        """베팅 크기. 숙련된 성향은 플랍에서 마른 보드·페어 보드는 작게, 젖은 보드는 크게, 리버에서 강한 패나 블러프는 가끔 오버벳한다.
+        페어 플랍은 무늬가 둘이어도 정적이고 레이저에게 유리해서 작게 자주 친다."""
         s = self.playing
         pot = state.total_pot_amount
         if s.savvy:
             if street == 1:
-                return pot * (DRY_BET if dry_flop([repr(c) for c in state.get_board_cards(0)]) else WET_BET)
+                board = [repr(c) for c in state.get_board_cards(0)]
+                paired = len({c[0] for c in board}) < len(board)
+                return pot * (DRY_BET if dry_flop(board) or paired else WET_BET)
             if street == 3 and polar and self._chance(OVERBET_CHANCE * s.savvy):
                 return pot * OVERBET
         return pot * s.bet_size
@@ -835,6 +838,9 @@ class StyleBot:
             donk_spot = raiser not in (None, player) and raiser in state.actor_indices
             hole_values = {RANK_ORDER.index(repr(c)[0]) for c in state.hole_cards[player]}
             top_pair = strength == 1 and max(RANK_ORDER.index(c[0]) for c in cards) in hole_values
+            overpair = strength == 1 and len(hole_values) == 1 and min(hole_values) > max(RANK_ORDER.index(c[0]) for c in cards)
+            # 약한 페어(세컨드 페어 이하·언더페어): 턴·리버에서 벳하면 더 나쁜 패는 접고 더 좋은 패만 받으니 쇼다운 가치로 체크한다
+            weak_pair = s.savvy and street >= 2 and strength == 1 and not top_pair and not overpair and outs < 8
             dry_trap = s.savvy and street == 1 and opponents == 1 and dry_flop(cards) and (
                 (top_pair and self._chance(DRY_TRAP * s.savvy)) or (strength >= 3 and self._chance(SET_TRAP * s.savvy)))
             if donk_spot and self._chance(s.donk):
@@ -845,6 +851,8 @@ class StyleBot:
                 state.check_or_call()  # 마른 플랍의 트랩: 탑페어는 팟 조절, 트립스 이상은 체크레이즈·턴을 노린다
             elif s.savvy and previous_aggressor(state) not in (None, player) and previous_aggressor(state) in state.actor_indices:
                 state.check_or_call()  # 공격자에게 체크한다(동크 벳은 약한 플레이어의 습관). 강한 패는 벳이 오면 체크레이즈한다
+            elif weak_pair:
+                state.check_or_call()
             elif strength >= 1 and self._chance(s.check_raise):
                 self._check_raise = (id(state), street)
                 state.check_or_call()
