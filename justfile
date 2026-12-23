@@ -10,6 +10,10 @@ shell:
 play structure="pub-guide-freezeout" *args:
     nix develop --command python -m simulations.web simulations/structures/{{structure}}.toml {{args}}
 
+# 저장된 최근 기록으로 누수 조정(퀴즈 비중·상대 구성)을 제안하고 y면 반영합니다. 게임 끝 화면·터미널에서 놓쳤을 때. 예: just tune leak-practice
+tune structure="leak-practice":
+    nix develop --command python -m analysis.tuning simulations/structures/{{structure}}.toml
+
 # 쌓인 기록에서 누수 후보를 분석합니다. 예: just stats records/pub-guide-freezeout-0.phhs --player 나
 stats *args:
     nix develop --command python -m analysis.leaks {{args}}

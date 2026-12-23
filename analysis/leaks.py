@@ -214,6 +214,15 @@ def drill_weights(hands, player: str = "나") -> dict[str, float]:
     c = Counter()
     for hh in hands:
         drill_counts(hh, player, c)
+    return weights_of(c)
+
+
+def overfolds(c: Counter) -> bool:
+    """drill_counts로 센 포스트플랍 벳 대응이 MDF보다 더 접는 쪽인가(아니면 덜 접는다)."""
+    return sum(c[f"facing_fold{s}"] - c[f"facing_allow{s}"] for s in (1, 2, 3)) > 0
+
+
+def weights_of(c: Counter) -> dict[str, float]:
     return {"sb_open": c["sb_flat"], "vs_3bet": max(0.0, c["vs_3bet_fold"] - VS_3BET_FOLD * c["vs_3bet"]),
             "facing_bet": sum(abs(c[f"facing_fold{s}"] - c[f"facing_allow{s}"]) for s in (1, 2, 3)), "lead": c["lead"]}
 

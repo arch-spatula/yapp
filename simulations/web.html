@@ -109,7 +109,9 @@
   .hint { font-size: 12px; color: var(--muted); margin: 0 0 12px; }
   .hint a { color: #9fd4ff; }
   .done { display: flex; gap: 32px; flex-basis: 100%; flex-wrap: wrap; }
-  .done h3 { margin: 0 0 6px; font-size: 14px; color: var(--muted); }
+  .done h3, .tuning h3 { margin: 0 0 6px; font-size: 14px; color: var(--muted); }
+  .tuning { flex-basis: 100%; margin-top: 16px; }
+  .tuning .row { display: flex; gap: 8px; margin-top: 8px; }
   .reveal { border-collapse: collapse; font-size: 14px; }
   .reveal th, .reveal td { padding: 4px 12px; text-align: left; border-bottom: 1px solid #2a333d; }
   .reveal th { color: var(--muted); font-weight: 500; }
@@ -375,7 +377,7 @@ function renderControls() {
     box.append(button("다음 판", "primary", "next", "Enter"));
   } else if (p.kind === "done") {
     const t = document.createElement("div"); t.className = "text";
-    t.textContent = "대회가 끝났습니다. 터미널에서 Enter를 누르면 기록을 저장하고 종료합니다.";
+    t.textContent = "대회가 끝났습니다. 터미널에서 답하면(누수 조정 y/N 또는 Enter) 기록을 저장하고 종료합니다.";
     const ul = document.createElement("ul");
     ul.style.listStyle = "none"; ul.style.padding = "0"; ul.style.margin = "0";
     (view.results || []).forEach(line => { const li = document.createElement("li"); li.textContent = line; ul.append(li); });
@@ -386,10 +388,46 @@ function renderControls() {
     standings.append(ul);
     done.append(standings, revealTable());
     box.append(t, done);
+    if (view.tuning) box.append(tuningPanel(view.tuning));
   } else {
     const t = document.createElement("div"); t.className = "text"; t.textContent = p.kind === "replay" ? "진행 중…" : "다른 테이블이 진행 중입니다…";
     box.append(t);
   }
+}
+
+function tag(name, props = {}, ...children) {
+  const node = Object.assign(document.createElement(name), props);
+  node.append(...children);
+  return node;
+}
+let tuningChoice = "", tuningKeys = null;  // 게임 끝 누수 조정 제안에 고른 것(반영·건너뛰기). 화면을 다시 그려도 유지한다
+document.addEventListener("keydown", e => tuningKeys && tuningKeys(e));  // Y·N 키로도 고른다
+function tuningPanel(t) {
+  // 누수별 실수 수(이번 게임, 최근 게임들)와 퀴즈 비중·상대 구성 변화. 반영하면 records/tuning.json에 저장한다
+  const wrap = tag("div", { className: "tuning" }, tag("h3", {}, `누수 조정 제안 (최근 ${t.games}게임)`));
+  const table = (head, rows) => tag("table", { className: "reveal" },
+    tag("tr", {}, ...head.map(h => tag("th", {}, h))), ...rows.map(r => tag("tr", {}, ...r.map(c => tag("td", {}, String(c))))));
+  const arrow = (a, b) => a === null ? `${b}%` : a === b ? `${b}%` : `${a}% → ${b}%`;
+  wrap.append(table(["누수 스팟", "이번 게임 실수", "최근 실수", "퀴즈 비중"],
+    t.leaks.map(l => [l.label, l.game, l.recent, arrow(l.quiz_old, l.quiz_new)])));
+  if (t.lineup) {
+    const changed = t.lineup.filter(r => r.old !== r.new);
+    wrap.append(tag("p", { className: "hint" }, `다음 게임 상대 구성 (포스트플랍 벳에 ${t.overfold ? "더 접는" : "덜 접는"} 쪽):`),
+      changed.length ? table(["성향", "자리"], changed.map(r => [r.style, `${r.old} → ${r.new}`])) : tag("p", { className: "hint" }, "바뀌는 자리가 없습니다"));
+  }
+  if (tuningChoice) {
+    wrap.append(tag("p", { className: "hint" }, tuningChoice === "applied" ? "반영했습니다. 퀴즈와 다음 게임부터 따릅니다." : "건너뛰었습니다. 지금 설정을 그대로 씁니다."));
+  } else {
+    const choose = async (apply) => {
+      await fetch("/tuning", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apply }) });
+      tuningChoice = apply ? "applied" : "skipped";
+      wrap.replaceWith(tuningPanel(t));
+    };
+    wrap.append(tag("div", { className: "row" }, tag("button", { className: "primary", onclick: () => choose(true) }, "반영 (Y)"),
+      tag("button", { onclick: () => choose(false) }, "건너뛰기 (N)")));
+    tuningKeys = e => { if (!tuningChoice && "yn".includes(e.key.toLowerCase()) && e.target.tagName !== "INPUT") choose(e.key.toLowerCase() === "y"); };
+  }
+  return wrap;
 }
 
 function revealTable() {

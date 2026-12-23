@@ -19,6 +19,8 @@ from pokerkit import (AntePosting, BlindOrStraddlePosting, BoardDealing, Checkin
                       CompletionBettingOrRaisingTo, Folding, HandHistory, HoleCardsShowingOrMucking, HoleDealing, Label,
                       StandardHighHand, State)
 
+from analysis import tuning
+from analysis.leaks import load as load_records
 from bots.styles import LABELS, MAJOR_LABELS
 from simulations.cash import run_cash
 from simulations.hand import chip_unit, record_path
@@ -39,6 +41,7 @@ class Hub:
         self.view = {"version": 0, "prompt": {"kind": "wait"}}
         self.answers = queue.Queue()
         self.labels: dict[str, str] = {}
+        self.tuned: bool | None = None  # 게임 끝 누수 조정 제안에 화면에서 고른 것(반영 True, 건너뛰기 False)
         self.lock = threading.Lock()
 
     def publish(self, view: dict) -> None:
@@ -327,6 +330,12 @@ def serve(hub: Hub, port: int) -> ThreadingHTTPServer:
                 return self._json(reviews.save(data))
             if self.path == "/review/delete":
                 return self._json({"deleted": reviews.delete(data.get("id", ""))})
+            if self.path == "/tuning":  # 게임 끝 제안에 고른 것. 반영을 누를 때만 저장한다
+                proposal = hub.view.get("tuning")
+                if proposal and data.get("apply"):
+                    tuning.apply(proposal)
+                hub.tuned = bool(proposal and data.get("apply"))
+                return self._json({"applied": hub.tuned})
             if self.path == "/label":
                 with hub.lock:
                     if data["label"].strip():
@@ -373,7 +382,11 @@ if __name__ == "__main__":
     hub = Hub()
     cash = structure["format"] == "cash"
     players = structure["seats"] if cash else (args.players or structure.get("players", structure["seats"]))
-    bots = make_bots(players - 1, rng, structure.get("opponents"))
+    key = Path(args.structure).stem
+    opponents = tuning.load().get("opponents", {}).get(key) or structure.get("opponents")
+    if opponents is not structure.get("opponents"):
+        print(f"반영한 누수 조정의 상대 구성으로 앉힙니다({tuning.TUNING})")
+    bots = make_bots(players - 1, rng, opponents)
     bots[args.name] = WebPlayer(args.name, hub, structure["name"])
 
     hands = []
@@ -386,7 +399,12 @@ if __name__ == "__main__":
             result = run_tournament(structure, bots, rng, record=hands)
             lines = [f"{place}위 {p}" for p, place in sorted(result.places.items(), key=lambda kv: kv[1])]
         actual = {name: bot.style.label for name, bot in bots.items() if hasattr(bot, "style")}
-        hub.publish({"title": structure["name"], "prompt": {"kind": "done"}, "results": lines, "actual": actual})
+        # 누수 조정 제안: 이번 게임과 이전 기록으로 퀴즈 비중·상대 구성을 다시 계산한다(반영은 화면에서 고른다)
+        older = sorted(Path("records").glob("*.phhs"), key=lambda p: p.stat().st_mtime)[-(tuning.GAMES - 1):]
+        proposal = tuning.propose(hands, [load_records([p]) for p in older], args.name, key,
+                                  structure.get("opponents", []), players - 1)
+        hub.publish({"title": structure["name"], "prompt": {"kind": "done"}, "results": lines, "actual": actual,
+                     "tuning": proposal})
 
     server = serve(hub, args.port)
     url = f"http://127.0.0.1:{args.port}/"
@@ -396,7 +414,14 @@ if __name__ == "__main__":
     thread.start()
     try:
         thread.join()
-        input("대회가 끝났습니다. Enter를 누르면 저장하고 종료합니다.")
+        proposal = hub.view.get("tuning")
+        if proposal and hub.tuned is None:  # 화면에서 고르지 않았으면 터미널에서 묻는다
+            print("대회가 끝났습니다.\n")
+            tuning.ask(proposal, "반영할까요? [y/N] (답하면 기록을 저장하고 종료합니다) ")
+        else:
+            if proposal:
+                print(f"화면에서 누수 조정을 {'반영했습니다' if hub.tuned else '건너뛰었습니다'}.")
+            input("대회가 끝났습니다. Enter를 누르면 저장하고 종료합니다.")
     except (KeyboardInterrupt, EOFError):
         pass
     finally:

@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
+from analysis import tuning
 from analysis.leaks import DRILLS, drill_weights, load
 from bots.ranges import ORDER, combos
 from simulations.board import CATEGORIES, DECK, category, combo_class, combos_of, texture
@@ -55,8 +56,8 @@ SIZE_CLOSE = 0.1  # 레인지 평균 EV가 추천 크기와 이 비율 안이면
 MIXED = 0.05  # 이 빈도 이상이면 허용
 SET_MINE = 0.05  # 셋 마이닝: 콜 금액이 유효 스택의 이 비율 미만일 때만 보기로 낸다(셋이 맞으면 크게 받을 스택이 남아 있을 때)
 RANGE_BET = 75  # 레인지의 이 %(콤보) 이상이 벳하면 레인지 벳
-LEAK_SHARE = 0.6  # 누수 연습: 이 비율의 문제는 기록에서 센 내 누수 스팟에서, 누수별 실수 수에 비례해 고른다(나머지는 무작위)
-LEAK_GAMES = 5  # 최근 이만큼의 게임 기록으로 센다
+LEAK_SHARE = tuning.QUIZ_SHARE  # 누수 연습: 이 비율의 문제는 내 누수 스팟에서, 누수별 실수 수에 비례해 고른다(나머지는 무작위)
+LEAK_GAMES = tuning.GAMES  # 반영한 값이 없을 때 최근 이만큼의 게임 기록으로 센다
 RECORDS = Path("records")
 TEXTURES = ["레인보우", "투톤 (플러시 드로우)", "모노톤", "페어드", "연결됨 (스트레이트 가능)",
             "반쯤 연결 (스트레이트 드로우)", "끊김", "웻", "드라이"]
@@ -198,7 +199,10 @@ _weights: dict = {}
 
 
 def leak_weights(folder: Path | None = None) -> dict[str, float]:
-    """최근 LEAK_GAMES개 게임 기록에서 센 누수별 실수 수(analysis.leaks.drill_weights). 기록이 바뀔 때만 다시 센다."""
+    """누수별 실수 수. 게임 끝에 반영한 값(analysis.tuning)이 있으면 그것을, 없으면 최근 LEAK_GAMES개 게임 기록에서 센다
+    (analysis.leaks.drill_weights, 기록이 바뀔 때만 다시 센다)."""
+    if folder is None and (approved := tuning.load().get("quiz")) is not None:
+        return approved
     paths = sorted((folder or RECORDS).glob("*.phhs"), key=lambda p: p.stat().st_mtime)[-LEAK_GAMES:]
     key = tuple((p, p.stat().st_mtime) for p in paths)
     if key not in _weights:
