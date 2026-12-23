@@ -4,7 +4,7 @@ import random
 
 from pokerkit import State
 
-from simulations.hand import CHIP_UNIT
+from simulations.hand import chip_unit
 
 
 class RandomBot:
@@ -25,7 +25,7 @@ class RandomBot:
             amount = self.rng.randrange(
                 state.min_completion_betting_or_raising_to_amount,
                 state.max_completion_betting_or_raising_to_amount + 1,
-                CHIP_UNIT,
+                chip_unit(state),
             )
             state.complete_bet_or_raise_to(amount)
         else:

@@ -2,6 +2,10 @@
 
 시간은 라운드(모든 테이블이 한 판씩)로 센다. 라운드마다 가장 인원이 많은 테이블의 한 판 시간(hand_minutes:
 9인 약 2분, 인원이 적을수록 짧다)만큼 대회 시계가 흐르고, 레벨은 그 시계로 오른다. 브레이크, 늦은 등록, 데드 버튼 규칙은 다루지 않는다.
+
+레벨이 오를 때 남은 블라인드·앤티·리엔트리·애드온에 더는 필요 없는 작은 칩은 컬러업한다(브레이크가 없어 레벨이 바뀔 때 한다).
+스트럭처의 color_up이 "round_up"(가벼운 게임)이면 작은 칩이 하나라도 남은 사람은 새 칩 하나로 올려 받고,
+"race"(기본, 진지한 게임)면 TDA 칩 레이스를 한다(chip_race).
 """
 
 import argparse
@@ -13,7 +17,7 @@ from dataclasses import dataclass
 from pokerkit import HandHistory
 
 from bots.styles import StyleBot, random_style, style_of
-from simulations.hand import CHIP_UNIT, play_hand, record_path
+from simulations.hand import CHIP_UNIT, CHIPS, play_hand, record_path
 from simulations.human import HumanPlayer
 
 
@@ -46,6 +50,8 @@ def load_structure(path) -> dict:
     amounts += [structure[k]["chips"] for k in ("reentry", "addon") if k in structure]
     if any(n % CHIP_UNIT for n in amounts):
         raise ValueError(f"{path}: 칩 금액은 {CHIP_UNIT} 단위여야 합니다")
+    if structure.get("color_up", "race") not in ("race", "round_up"):
+        raise ValueError(f"{path}: color_up은 race 또는 round_up이어야 합니다")
     for spec in structure.get("opponents", []):  # 상대 구성 표기가 틀리면 게임을 시작하기 전에 알린다
         style_of(spec)
     return structure
@@ -58,6 +64,57 @@ def level_at(structure: dict, minutes: float) -> tuple[int, int, int, int]:
     sb, bb, ante = levels[min(i, len(levels) - 1)]
     factor = 2 ** max(0, i - len(levels) + 1)
     return i + 1, sb * factor, bb * factor, ante * factor
+
+
+def chip_unit_at(structure: dict, minutes: float, addon_done: bool) -> int:
+    """지금 필요한 가장 작은 칩: 이번 레벨부터 남은 블라인드·앤티와 아직 줄 수 있는 리엔트리·애드온 칩을 모두 나누어떨어지게 하는 가장 큰 칩."""
+    levels = structure["levels"]
+    i = min(int(minutes // structure["level_minutes"]), len(levels) - 1)
+    amounts = [n for level in levels[i:] for n in level if n]
+    reentry, addon = structure.get("reentry"), structure.get("addon")
+    if reentry and i + 1 <= reentry["until_level"]:
+        amounts.append(reentry["chips"])
+    if addon and not addon_done:
+        amounts.append(addon["chips"])
+    return max(c for c in CHIPS if all(n % c == 0 for n in amounts))
+
+
+def odd_chips(amount: int, old: int, new: int) -> int:
+    """new보다 작은 칩(old 이상)으로 amount를 낼 때의 칩 개수. 큰 칩부터 쓴다."""
+    count = 0
+    for chip in sorted((c for c in CHIPS if old <= c < new), reverse=True):
+        count += amount // chip
+        amount %= chip
+    return count
+
+
+def chip_race(stacks: dict[str, int], old: int, new: int, rng: random.Random) -> tuple[dict[str, int], list[str]]:
+    """한 테이블의 TDA 칩 레이스. (새 스택, 알림 문장들)을 돌려준다.
+
+    new로 바꿀 수 있는 만큼 먼저 바꾸고, 남은 작은 칩(odd) 하나마다 카드를 한 장씩 받는다.
+    남은 칩을 모두 더해 new 몇 개가 되는지 세고(반 개 이상이면 하나 더), 가장 높은 카드(같은 숫자면 ♠>♥>♦>♣)를
+    가진 사람부터 하나씩 받는다. 한 사람은 하나까지만 받고, 레이스로 칩을 모두 잃은 사람은 new 하나를 받는다(탈락시키지 않는다).
+    """
+    odd = {p: stack % new for p, stack in stacks.items() if stack % new}
+    deck = [r + s for r in "23456789TJQKA" for s in "cdhs"]  # 뒤로 갈수록 높다
+    rng.shuffle(deck)
+    best = {}
+    for player in odd:
+        cards = [deck.pop() for _ in range(odd_chips(odd[player], old, new))]
+        best[player] = max(cards, key=lambda c: ("23456789TJQKA".index(c[0]), "cdhs".index(c[1])))
+    total = sum(odd.values())
+    prizes = total // new + (total % new * 2 >= new)
+    order = sorted(best, key=lambda p: ("23456789TJQKA".index(best[p][0]), "cdhs".index(best[p][1])), reverse=True)
+    winners = set(order[:prizes])
+    result = dict(stacks)
+    lines = []
+    for player in order:
+        result[player] = stacks[player] - odd[player]
+        if player in winners or not result[player]:
+            result[player] += new
+        note = "+" if result[player] > stacks[player] else ""
+        lines.append(f"{player}: 작은 칩 {odd[player]:,} → 카드 {best[player]} → {result[player]:,} ({note}{result[player] - stacks[player]:,})")
+    return result, lines
 
 
 class Table:
@@ -189,8 +246,26 @@ def run_tournament(structure: dict, bots: dict, rng: random.Random, record: list
     minutes = 0.0  # 대회 시계: 라운드마다 가장 인원이 많은 테이블의 한 판 시간만큼 흐른다(테이블들은 동시에 친다)
 
     paid = max(1, math.ceil(len(players) * PAID_SHARE))
+    unit = CHIP_UNIT
     while len(alive) > 1:
         level, sb, bb, ante = level_at(structure, minutes)
+        new = chip_unit_at(structure, minutes, addon_done)
+        if new > unit:
+            for table in tables:
+                seated = {p: stacks[p] for p in table.players}
+                if structure.get("color_up", "race") == "race":
+                    after, lines = chip_race(seated, unit, new, rng)
+                    title = f"칩 레이스: {new:,}보다 작은 칩을 뺀다"
+                else:
+                    after = {p: -(-stack // new) * new for p, stack in seated.items()}
+                    lines = [f"{p}: {seated[p]:,} → {after[p]:,}" for p in seated if after[p] != seated[p]]
+                    title = f"컬러업: {new:,}보다 작은 칩이 남으면 {new:,}칩 하나로 올려 준다"
+                total += sum(after.values()) - sum(seated.values())
+                stacks.update(after)
+                for player in table.players:
+                    if hasattr(bots[player], "chip_race"):
+                        bots[player].chip_race([f"{title} (이제 최소 칩 {new:,})"] + lines)
+            unit = new
         on_bubble = paid < len(alive) <= paid + max(1, paid // 2)  # 상금권 바로 앞
         for player in alive:
             if hasattr(bots[player], "bubble"):
@@ -211,7 +286,7 @@ def run_tournament(structure: dict, bots: dict, rng: random.Random, record: list
                 continue
             order, dead_sb = table.next_hand()
             state, hh = play_hand([bots[p] for p in order], [stacks[p] for p in order], sb, bb, ante, rng, order,
-                                  dead_sb=dead_sb)
+                                  dead_sb=dead_sb, unit=unit)
             before = {p: stacks[p] for p in order}
             stacks.update(zip(order, state.stacks))
             if record is not None:

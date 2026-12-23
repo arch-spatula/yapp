@@ -9,6 +9,7 @@ format = "tournament"
 seats = 8
 start_chips = 20000
 level_minutes = 20
+color_up = "round_up"  # 가벼운 게임: 작은 칩이 하나라도 남으면 새 칩 하나로 올려 준다(칩 레이스 없음)
 levels = [
   [100, 200, 0],
   [200, 300, 0],

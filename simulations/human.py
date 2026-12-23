@@ -12,7 +12,7 @@ from pokerkit import (
     State,
 )
 
-from simulations.hand import CHIP_UNIT
+from simulations.hand import chip_unit
 
 SUITS = {"s": "♠", "h": "♥", "d": "♦", "c": "♣"}
 HELP = "f=폴드  c=체크/콜  r 금액=그 금액까지 베팅/레이즈  a=올인"
@@ -79,6 +79,11 @@ class HumanPlayer:
         me = self.names.index(self.name)
         self.say(f"  판 종료 · 내 스택 {state.stacks[me]}")
 
+    def chip_race(self, lines: list[str]) -> None:
+        """컬러업(칩 레이스) 결과를 알린다."""
+        for line in lines:
+            self.say(f"  {line}")
+
     def wants_reentry(self) -> bool:
         return self._yes("칩을 모두 잃었습니다. 리엔트리할까요? [y/n] ")
 
@@ -122,8 +127,8 @@ class HumanPlayer:
             else:
                 state.check_or_call()
         elif len(words) == 2 and words[0] == "r" and words[1].isdigit():
-            if int(words[1]) % CHIP_UNIT:
-                raise ValueError(f"금액은 {CHIP_UNIT} 단위로 입력해 주세요")
+            if int(words[1]) % chip_unit(state):
+                raise ValueError(f"금액은 {chip_unit(state)} 단위로 입력해 주세요")
             state.complete_bet_or_raise_to(int(words[1]))
         else:
             return False

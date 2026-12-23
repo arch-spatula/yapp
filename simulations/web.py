@@ -21,7 +21,7 @@ from pokerkit import (AntePosting, BlindOrStraddlePosting, BoardDealing, Checkin
 
 from bots.styles import LABELS, MAJOR_LABELS
 from simulations.cash import run_cash
-from simulations.hand import CHIP_UNIT, record_path
+from simulations.hand import chip_unit, record_path
 from simulations.human import HumanPlayer, blinds_text, dead_small_blind, position
 from simulations import quiz, reviews
 from simulations.range_table import range_view
@@ -134,10 +134,14 @@ class WebPlayer(HumanPlayer):
         self.title = title
         self.state = None
         self.left = None  # 토너먼트: (남은 인원, 전체 인원, 상금 받는 순위)
+        self.notice = []  # 직전 컬러업(칩 레이스) 결과. 그 뒤 첫 판이 끝날 때까지 보여 준다
         super().__init__(name, ask=self._ask, say=lambda line: None)  # 진행은 화면의 steps로 보여 준다
 
     def field(self, left: int, entries: int, paid: int) -> None:
         self.left = (left, entries, paid)
+
+    def chip_race(self, lines: list[str]) -> None:
+        self.notice = lines
 
     def hand_start(self, names: list[str], state: State) -> None:
         self.names = names
@@ -148,6 +152,7 @@ class WebPlayer(HumanPlayer):
         self.state = state
         super().hand_over(state)
         self._ask("next")
+        self.notice = []
 
     def act(self, state: State) -> None:
         self.state = state
@@ -268,7 +273,7 @@ class WebPlayer(HumanPlayer):
         if kind == "action":
             prompt["to_call"] = state.checking_or_calling_amount
             prompt["can_fold"] = state.can_fold()
-            prompt["unit"] = CHIP_UNIT
+            prompt["unit"] = chip_unit(state)
             if state.can_complete_bet_or_raise_to():
                 prompt["min_raise"] = state.min_completion_betting_or_raising_to_amount
                 prompt["max_raise"] = state.max_completion_betting_or_raising_to_amount
@@ -279,6 +284,8 @@ class WebPlayer(HumanPlayer):
             "seats": seats,
             "board": [repr(c) for c in state.get_board_cards(0)],
             "pot": state.total_pot_amount,
+            "unit": chip_unit(state),
+            "notice": self.notice,
             "winners": [f"{self.names[i]} +{amount:,}" for i, amount in enumerate(won) if amount],
             "steps": self.steps(),
             "prompt": prompt,

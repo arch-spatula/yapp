@@ -116,6 +116,9 @@
   .reveal .hit { color: #6fdc8c; }
   .reveal .miss { color: #ff7b7b; }
   .reveal .partial { color: #f2c94c; }
+  .notice { font-size: 12.5px; background: var(--panel); border: 1px solid #f2c94c; border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; }
+  .notice b { display: block; color: #f2c94c; margin-bottom: 4px; }
+  .notice:empty { display: none; }
 </style>
 </head>
 <body>
@@ -126,7 +129,7 @@
   <div class="hand" id="hand" title="내 핸드"></div>
   <div class="controls" id="controls"></div>
 </main>
-<aside><p class="hint"><a href="/ranges" target="_blank">레인지 표 ↗</a></p><div id="editor"></div><p class="hint">좌석을 누르면 관찰한 성향을 라벨로 붙일 수 있습니다.</p><h2>이번 판 진행</h2><div class="steps" id="steps"></div></aside>
+<aside><p class="hint"><a href="/ranges" target="_blank">레인지 표 ↗</a></p><div id="editor"></div><p class="hint">좌석을 누르면 관찰한 성향을 라벨로 붙일 수 있습니다.</p><div class="notice" id="notice"></div><h2>이번 판 진행</h2><div class="steps" id="steps"></div></aside>
 <script>
 const SUITS = { s: "♠", h: "♥", d: "♦", c: "♣" };
 let view = { version: -1 };
@@ -172,7 +175,12 @@ function render() {
   document.querySelector("main").style.alignContent = done ? "start" : "";
   const f = view.field;  // 토너먼트: 남은 인원
   document.getElementById("blinds").textContent = (view.blinds ? "블라인드 " + view.blinds : "") +
-    (f ? ` · 남은 인원 ${f.left}/${f.entries}명 · ITM ${f.paid}위` : "");
+    (f ? ` · 남은 인원 ${f.left}/${f.entries}명 · ITM ${f.paid}위` : "") +
+    (view.unit ? ` · 최소 칩 ${view.unit.toLocaleString()}` : "");
+  const notice = document.getElementById("notice");  // 컬러업(칩 레이스) 결과: 첫 줄은 제목
+  notice.replaceChildren(...(view.notice || []).map((line, i) => {
+    const el = document.createElement(i ? "div" : "b"); el.textContent = line; return el;
+  }));
   const stage = document.getElementById("stage");
   stage.querySelectorAll(".seat, .chip, .button-d").forEach(el => el.remove());
   const bb = bbOf(view.blinds);

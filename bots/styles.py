@@ -16,7 +16,7 @@ from pokerkit import (BoardDealing, CheckingOrCalling, CompletionBettingOrRaisin
                       State)
 
 from bots.ranges import RANGES, chen, hand_class, parse, scale
-from simulations.hand import CHIP_UNIT
+from simulations.hand import CHIP_UNIT, CHIPS, chip_unit
 from simulations.human import dead_small_blind
 
 LABEL_ORDER = list(Label)  # HIGH_CARD(0) ... STRAIGHT_FLUSH(8)
@@ -190,7 +190,6 @@ SHORT_BB = 25  # 스택이 이 BB 이하면 BB에서 레이즈를 받았을 때 
 DEEP_BB = 50  # 스택이 이 BB 이상이면 3벳 이상을 받아도 사리지 않는다(deep_call)
 SUNK_SHARE = 0.25  # 이번 판에 시작 스택의 이만큼 넘게 넣었으면 아까워서 따라간다(sunk_cost)
 CRY_ODDS = 0.25  # 콜에 필요한 승률이 이 이하인 약한 패의 콜(크라잉 콜)을 모르고 접는다(no_commit)
-CHIP_SIZES = (1, 5, 10, 50, 250, 1000)  # 칩 단위(CHIP_UNIT)의 배수로 본 칩 종류. 큰 칩 몇 개로 블러프한다(chip_bluff)
 
 
 @dataclass(frozen=True)
@@ -618,7 +617,8 @@ class StyleBot:
         if not self._chance(self.playing.chip_bluff):
             return bet
         pot = state.total_pot_amount
-        chip = max((CHIP_UNIT * n for n in CHIP_SIZES if CHIP_UNIT * n <= pot), default=CHIP_UNIT)
+        unit = chip_unit(state)  # 컬러업으로 없어진 칩은 쓰지 않는다
+        chip = max((c for c in CHIPS if unit <= c <= pot), default=unit)
         return chip * self.rng.randint(1, 3)
 
     def _raise_to(self, state: State, amount: float) -> None:
@@ -627,7 +627,7 @@ class StyleBot:
             return
         low = state.min_completion_betting_or_raising_to_amount
         high = state.max_completion_betting_or_raising_to_amount
-        amount = round(amount / CHIP_UNIT) * CHIP_UNIT
+        amount = round(amount / chip_unit(state)) * chip_unit(state)
         if self.playing.min_raise and amount < high:
             amount = low
         state.complete_bet_or_raise_to(min(max(amount, low), high))

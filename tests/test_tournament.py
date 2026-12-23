@@ -6,8 +6,8 @@ from pathlib import Path
 from bots.styles import BASE_STYLES, CONFLICTS, MAX_TRAITS, TRAITS, chen_score
 from pokerkit import Card
 from simulations.cash import run_cash
-from simulations.hand import CHIP_UNIT
-from simulations.tournament import Table, balance, hand_minutes, level_at, load_structure, make_bots, run_tournament
+from simulations.tournament import (Table, balance, chip_race, chip_unit_at, hand_minutes, level_at, load_structure, make_bots,
+                                    run_tournament)
 
 STRUCTURES = Path("simulations/structures")
 
@@ -149,9 +149,12 @@ class TournamentTest(unittest.TestCase):
         record = []
         result = run_tournament(structure, make_bots(players, rng), rng, record=record)
         self.assertEqual(sorted(result.places.values()), list(range(1, players + 1)))
-        for hh in record:
+        addon = structure.get("addon")
+        for hh in record:  # 베팅과 스택은 그 레벨의 가장 작은 칩 단위다(컬러업 뒤에는 커진다)
+            done = addon is not None and hh.level > addon["at_level"]
+            unit = chip_unit_at(structure, (hh.level - 1) * structure["level_minutes"], done)
             amounts = [int(a.split()[-1]) for a in hh.actions if " cbr " in a] + hh.starting_stacks
-            self.assertTrue(all(n % CHIP_UNIT == 0 for n in amounts), hh.actions)
+            self.assertTrue(all(n % unit == 0 for n in amounts), (unit, hh.actions))
         return result
 
     def test_every_tournament_preset(self):
@@ -171,6 +174,40 @@ class TournamentTest(unittest.TestCase):
 
     def test_same_seed_same_result(self):
         self.assertEqual(self.check("turbo", 9, seed=5).places, self.check("turbo", 9, seed=5).places)
+
+
+class ColorUpTest(unittest.TestCase):
+    def test_small_chips_leave_when_no_longer_needed(self):
+        # 누수 연습: 1,000/2,000부터 남은 블라인드가 모두 500의 배수 → 100칩 제거, 3,000/6,000부터 1,000칩, 10,000/20,000부터 5,000칩
+        structure = load_structure(STRUCTURES / "leak-practice.toml")
+        units = [chip_unit_at(structure, i * structure["level_minutes"], False) for i in range(len(structure["levels"]))]
+        self.assertEqual(units[:8], [100] * 8)
+        self.assertEqual((units[8], units[12], units[17]), (500, 1000, 5000))
+        # 아직 줄 수 있는 리엔트리 칩도 낼 수 있어야 한다
+        daily = load_structure(STRUCTURES / "free-daily-rebuy-addon.toml")
+        self.assertEqual(daily["reentry"]["chips"] % chip_unit_at(daily, 0, False), 0)
+
+    def test_race_highest_card_one_chip_each(self):
+        # 섞지 않은 덱은 위에서부터 A♠ A♥ A♦ A♣ K♠ …: a(100칩 3개)는 A♠, b(4개)는 A♣, e(2개)는 K♣가 가장 높다.
+        # 작은 칩은 모두 900 → 500칩 1개 + 남은 400이 반 개 이상이라 1개 더: a와 b가 하나씩 받는다
+        from types import SimpleNamespace
+        no_shuffle = SimpleNamespace(shuffle=lambda deck: None)
+        after, lines = chip_race({"a": 1300, "b": 2400, "e": 2200, "d": 5000}, 100, 500, no_shuffle)
+        self.assertEqual(after, {"a": 1500, "b": 2500, "e": 2000, "d": 5000})
+        self.assertEqual(len(lines), 3)  # 작은 칩이 없는 d는 레이스에 나오지 않는다
+
+    def test_race_never_knocks_anyone_out(self):
+        # 작은 칩 700 → 500칩 1개(남은 200은 반 개가 안 된다). a가 지면 칩이 0이 되지만 500칩 하나를 받는다
+        results = {tuple(chip_race({"a": 300, "b": 1400}, 100, 500, random.Random(seed))[0].values()) for seed in range(30)}
+        self.assertEqual(results, {(500, 1500), (500, 1000)})
+
+    def test_round_up_in_light_game(self):
+        # 가벼운 게임(홈게임): 칩 레이스 없이 작은 칩이 하나라도 있으면 올려 받는다. 대회 칩 총합은 그만큼 는다
+        structure = load_structure(STRUCTURES / "home-game.toml")
+        self.assertEqual(structure["color_up"], "round_up")
+        rng = random.Random(2)
+        result = run_tournament(structure, make_bots(8, rng), rng)
+        self.assertGreaterEqual(result.total_chips, 8 * structure["start_chips"])
 
 
 class CashTest(unittest.TestCase):
