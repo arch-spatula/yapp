@@ -531,7 +531,7 @@ function renderTable() {
     el.className = "seat" + (s.name === data.actor ? " actor" : "") + (s.folded ? " folded" : "") + (s.name === editing ? " editing" : "");
     el.style.left = `${x}%`; el.style.top = `${y}%`;
     el.append(Object.assign(document.createElement("b"), { textContent: `${s.seat} · ${s.name}` }),
-              Object.assign(document.createElement("span"), { className: "stack", textContent: `${+s.stack.toFixed(1)}BB` + (s.early ? " · 얼리" : "") }));
+              Object.assign(document.createElement("span"), { className: "stack", title: "뒤에 남은 칩", textContent: `${+s.left.toFixed(1)}BB` + (s.early ? " · 얼리" : "") }));
     if (s.read !== "BASELINE") el.append(Object.assign(document.createElement("span"), { className: "lock", textContent: s.label, title: s.label }));
     const held = pick.holds[s.name];
     if (held) el.append(Object.assign(document.createElement("span"), { className: "held", textContent: held.length === 1 ? pretty(held[0]) : `${held.length}개 핸드`, title: held.map(pretty).join(", ") }));
