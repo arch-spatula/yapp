@@ -41,7 +41,7 @@ class QuizTest(unittest.TestCase):
         quiz.LEAK_SHARE = 1
         try:
             for key, check in [("sb_open", lambda s: s["hero"] == "SB" and s["spot"] == "오픈을 받음"),
-                               ("vs_3bet", lambda s: s["spot"] == "3벳을 받음"),
+                               ("vs_3bet", lambda s: s["spot"].startswith("3벳을 받음")),  # 올인 3벳도 3벳이다
                                ("lead", lambda s: s["street"] in ("턴", "리버") and "f" not in {c["token"] for c in s["choices"]})]:
                 spot = quiz.make_spot(0, leaks={key: 2, "facing_bet": 0})
                 self.assertEqual(spot["leak"], quiz.DRILLS[key])

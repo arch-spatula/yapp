@@ -166,7 +166,7 @@ class RangeViewTest(unittest.TestCase):
     def test_held_hand_keeps_its_bluff_share(self):
         # BTN 오픈·BB 콜, 플랍 체크-체크, 턴 Q♠(4♥J♣9♥). BB T♥7♥(오픈엔드 + 플러시 드로우)는 레인지 전체에선 블러프 벳.
         # 핸드 하나만 들고 계산해도 블러프 몫은 레인지 전체의 밸류 벳에서 나오므로 같은 크기에서 벳해야 한다(예전엔 0%)
-        q = "size=6&start=37&stack=BTN:18&stack=BB:50&line=f,f,f,r,f,c&board=4h,Jc,9h,Qs&post=x,x"
+        q = "size=6&start=37&stack=BTN:18&stack=BB:50&lock=BTN:UNKNOWN&line=f,f,f,r,f,c&board=4h,Jc,9h,Qs&post=x,x"
         whole = range_view(q)
         held = range_view(q + f"&hold=BB:Th7h&view={whole['view']}")
         self.assertTrue(whole["strategy"]["T7s"]["bluff"])
@@ -190,7 +190,7 @@ class RangeViewTest(unittest.TestCase):
         self.assertEqual((data["size"], data["start"], data["ante"], data["actor"], data["spot"], data["line"]),
                          (9, 100, "bb", "UTG", "오픈", []))
         self.assertEqual([s["label"] for s in data["sizes"]], ["헤즈업"] + [f"{n}인" for n in range(3, 12)])
-        self.assertEqual({s["read"] for s in data["seats"]}, {"UNKNOWN"})  # 읽음이 없으면 언노운
+        self.assertEqual({s["read"] for s in data["seats"]}, {"BASELINE"})  # 읽음이 없으면 기준(균형)
         self.assertEqual([o["label"] for o in data["options"]], ["폴드", "림프 1", "오픈 2", "올인 100"])
         # 앤티 없이 모두 기준(균형)이면 기준 오픈 레인지 크기 그대로이고(9인 UTG = 11인 UTG+2),
         # 그 가장 약한 쪽 일부를 레이즈 EV가 높은 블러프로 바꾼다.
@@ -253,8 +253,10 @@ class RangeViewTest(unittest.TestCase):
             self.assertLessEqual(data["bluff_share"], 40, line)  # 균형: 받는 사람의 팟 오즈까지만
             # 콜 핸드는 블러프 후보가 아니다(오픈은 기준 표에서 뺀 밸류가 다시 후보로 겨룬다).
             self.assertFalse(set(data["ev"]) & {h for h, f in data["strategy"].items() if f["call"]})
-        # 오픈도 레이즈 EV로 블러프를 고른다: UTG는 플레이어빌리티가 좋은 수딧 에이스(A5s 등)
-        utg = {h for h, f in range_view("")["strategy"].items() if f["bluff"]}
+        # 오픈도 레이즈 EV로 블러프를 고른다: 언노운(필드 평균) 상대로 UTG는 플레이어빌리티가 좋은 수딧 에이스(A5s 등)
+        # (기준 상대로는 A5s가 기준 오픈 표 그대로 밸류다)
+        unknown = "&".join(f"lock={n}:UNKNOWN" for n in ("SB", "BB", "UTG+1", "UTG+2", "LJ", "HJ", "CO", "BTN"))
+        utg = {h for h, f in range_view(unknown)["strategy"].items() if f["bluff"]}
         self.assertIn("A5s", utg)
         self.assertTrue(all(h.endswith("s") for h in utg))
         # 빈도는 EV에 따라 섞는다: 맨 위는 100%, 경계 근처(작은 수딧 에이스 등)는 섞인다.
@@ -272,7 +274,7 @@ class RangeViewTest(unittest.TestCase):
         # 레크는 덜 열어 좁게 받고, 레귤러는 넓게 받는다.
         self.assertLess(weight(CO_OPENS + "&lock=CO:REC", "call"), weight(CO_OPENS, "call"))
         self.assertGreater(weight(CO_OPENS + "&lock=CO:REG", "call"), weight(CO_OPENS, "call"))
-        self.assertEqual(range_view(CO_OPENS + "&lock=CO:UNKNOWN")["strategy"], range_view(CO_OPENS)["strategy"])
+        self.assertEqual(range_view(CO_OPENS + "&lock=CO:BASELINE")["strategy"], range_view(CO_OPENS)["strategy"])
 
     def test_reads_change_the_actor_response(self):
         self.assertLess(weight(CO_OPENS + "&lock=CO:NIT", "call"), weight(CO_OPENS, "call"))  # 좁게 여는 상대는 좁게 받는다
@@ -433,7 +435,7 @@ class RangeViewTest(unittest.TestCase):
         data = range_view("size=99&start=7&ante=x&early=abc&line=zz&stack=CO:abc&lock=CO:NOPE")
         self.assertEqual((data["size"], data["start"], data["ante"], data["early"], data["actor"], data["line"]),
                          (9, 100, "bb", 0, "UTG", []))
-        self.assertEqual({s["read"] for s in data["seats"]}, {"UNKNOWN"})
+        self.assertEqual({s["read"] for s in data["seats"]}, {"BASELINE"})
 
 
 if __name__ == "__main__":

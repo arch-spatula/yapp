@@ -530,7 +530,7 @@ function renderTable() {
     el.style.left = `${x}%`; el.style.top = `${y}%`;
     el.append(Object.assign(document.createElement("b"), { textContent: `${s.seat} · ${s.name}` }),
               Object.assign(document.createElement("span"), { className: "stack", textContent: `${+s.stack.toFixed(1)}BB` + (s.early ? " · 얼리" : "") }));
-    if (s.read !== "UNKNOWN") el.append(Object.assign(document.createElement("span"), { className: "lock", textContent: s.label, title: s.label }));
+    if (s.read !== "BASELINE") el.append(Object.assign(document.createElement("span"), { className: "lock", textContent: s.label, title: s.label }));
     const held = pick.holds[s.name];
     if (held) el.append(Object.assign(document.createElement("span"), { className: "held", textContent: held.length === 1 ? pretty(held[0]) : `${held.length}개 핸드`, title: held.map(pretty).join(", ") }));
     el.onclick = () => { editing = editing === s.name ? null : s.name; render(); };
@@ -594,8 +594,8 @@ function renderEditor() {
   const lock = pick.locks[seat.name];
   const setLock = l => { if (l) pick.locks[seat.name] = l; else delete pick.locks[seat.name]; load(); };
   const styled = lock && data.bases.some(b => b.name === lock.base);
-  items.push(row("읽음", [select([["분류", data.groups], ["성향", data.bases]], lock ? lock.base : "UNKNOWN",
-    v => setLock(v === "UNKNOWN" ? null : { base: v, traits: styled && data.bases.some(b => b.name === v) ? lock.traits : [] }))]));
+  items.push(row("읽음", [select([["분류", data.groups], ["성향", data.bases]], lock ? lock.base : "BASELINE",
+    v => setLock(v === "BASELINE" ? null : { base: v, traits: styled && data.bases.some(b => b.name === v) ? lock.traits : [] }))]));
   if (styled) {  // 붙인 습관은 눌러서 떼고, 목록에서 더한다
     const rest = data.traits.filter(t => !lock.traits.includes(t.name));
     items.push(row("습관", [...lock.traits.map(name => button(`${data.traits.find(t => t.name === name).label} ×`, true,

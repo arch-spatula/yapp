@@ -113,6 +113,13 @@ class RangeDataTest(unittest.TestCase):
         self.assertTrue(any(f["bluff"] for f in btn["strategy"].values()))
         self.assertGreater(btn["raise_pct"], hj["raise_pct"])
 
+    def test_bluff_three_bets_are_weak_aces_not_hands_that_call(self):
+        # LJ 오픈에 BTN(기본 읽음 = 기준): 블러프 3벳은 콜로는 약한 A5s 같은 핸드이고, 콜이 나은 KJs·ATs는 블러프가 아니다
+        from simulations.range_table import range_view
+        bluffs = {h for h, f in range_view("size=9&start=100&ante=bb&line=f,f,f,r,f,f")["strategy"].items() if f["bluff"]}
+        self.assertIn("A5s", bluffs)
+        self.assertFalse(bluffs & {"KJs", "ATs", "KQo"})
+
     def test_styles_scale_ranges(self):
         self.assertGreater(percent(style_range(STATION, "vs_open.call", "CO.BB")),
                            percent(style_range(TAG, "vs_open.call", "CO.BB")))

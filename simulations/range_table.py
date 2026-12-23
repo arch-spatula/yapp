@@ -2,7 +2,8 @@
 
 트리는 UTG(헤즈업은 버튼)부터 자리마다 폴드·콜·레이즈·올인을 고르며 내려간다. 5벳·6벳·콜드콜·올인 모두 된다.
 차트는 지금 행동할 자리의 전략이다. 그 자리는 성향 없이 기준(균형) 레인지에서 출발하고, 다른 자리의 읽음
-(언노운·레크·레귤러·기준 또는 특정 성향·습관)에 맞춰 콜 폭과 블러프 빈도를 조정한다. 읽음이 없으면 언노운(필드 평균)이다.
+(언노운·레크·레귤러·기준 또는 특정 성향·습관)에 맞춰 콜 폭과 블러프 빈도를 조정한다. 읽음이 없으면 기준(균형)이다
+(솔버처럼 기본은 균형이고, 읽음을 정하는 것이 노드 락에 해당한다).
 
 레이즈 레인지는 밸류와 블러프로 나눈다. 밸류와 콜은 ranges.toml의 기준 표(가정값)를 쓰고, 블러프는 손으로 고르지 않는다.
 밸류·콜이 아닌 모든 핸드에 대해 레이즈의 EV를 계산해 0보다 큰(3벳 이상은 팟의 BLUFF_SLACK만큼 작은 것까지) 핸드만 블러프 후보로 둔다:
@@ -88,9 +89,6 @@ class Read:
     members: tuple[tuple[Style, float], ...]
 
 
-UNKNOWN = Read("UNKNOWN", "언노운", tuple((s, s.weight) for s in BASE_STYLES))
-
-
 def parse_read(text: str) -> Read | None:
     """'REC', 'BASELINE', 'NIT:ACE_MAGNET,TILTER' → Read. 모르는 값이면 None."""
     kind, _, traits = text.partition(":")
@@ -106,13 +104,16 @@ def parse_read(text: str) -> Read | None:
     return Read(text, style.label, ((style, 1),))
 
 
+DEFAULT_READ = parse_read("BASELINE")  # 읽음을 정하지 않은 자리
+
+
 @dataclass
 class Seat:
     name: str  # 화면 자리 이름(UTG, BTN …)
     key: str  # 레인지 자리 이름(SEATS_FROM_BUTTON 키, SB, BB, BTN/SB)
     index: int  # 포지션 순서(SB=0, BB=1, …, 버튼). 라이브 테이블 좌석 번호는 index + 1이다.
     stack: float  # 이 판 시작 스택(BB, 블라인드·앤티 내기 전)
-    read: Read  # 이 자리에 대한 읽음. 정하지 않았으면 언노운
+    read: Read  # 이 자리에 대한 읽음. 정하지 않았으면 기준(균형)
 
 
 def preflop_order(count: int) -> list[int]:
@@ -675,6 +676,13 @@ def raise_ev(hand: str, t: Table, actor: Seat, to: float, jam: bool, people: lis
                                                  - p_reraise * risk)
 
 
+def call_ev(hand: str, t: Table, actor: Seat, main: Responder) -> float:
+    """hand로 지금 레이즈를 콜했을 때의 EV(BB, 폴드 = 0 기준). 레이저의 레인지와 플랍을 본다고 보고, 뒤의 스퀴즈는 셈하지 않는다."""
+    to_call = max(t.bets.values()) - t.bets[actor.name]
+    realize = REALIZATION["IP" if actor.index > main.seat.index else "OOP"] * playability(hand)
+    return equity_vs(hand, main.range) * realize * (t.pot + to_call) - to_call
+
+
 def weakest(hands) -> frozenset:
     """Chen 점수가 가장 낮은 핸드들(레인지의 경계)."""
     if not hands:
@@ -809,7 +817,9 @@ def add_bluffs(t: Table, actor: Seat, depth: str, strategy: dict, taken, raise_o
     else:  # 밸류·콜이 아닌 후보를 레이즈 EV로 섞어 팟 오즈만큼의 블러프를 넣는다(EV가 0보다 조금 작은 핸드까지)
         evs = {h: raise_ev(h, t, actor, to, jam, people) for h in GRID_HANDS if h not in taken}
         slack = BLUFF_SLACK * t.pot
-        strategy.update({h: (f, 0.0) for h, f in soft_fill({h: ev + slack for h, ev in evs.items()},
+        # 콜이 레이즈보다 나은 핸드(KJs·ATs처럼 콜로도 잘 풀리는 핸드)는 블러프 후보에서 뺀다: 핸드마다 EV가 가장 큰 액션을 고른다
+        pool = {h: ev for h, ev in evs.items() if not t.raisers or call_ev(h, t, actor, main) < ev}
+        strategy.update({h: (f, 0.0) for h, f in soft_fill({h: ev + slack for h, ev in pool.items()},
                                                            before * share / (1 - share), tau).items()})
     bluff = frozenset(h for h, f in strategy.items() if h not in original and f[0])
     candidates = sum(ev > (0 if keep_size else -BLUFF_SLACK * t.pot) for ev in evs.values())
@@ -925,7 +935,7 @@ def range_view(query: str) -> dict:
     for index in range(size):
         name = position(index, size)
         begin = start + (0 if name in late else early)  # 이 자리의 시작 스택(얼리칩 포함)
-        seats.append(Seat(name, range_key(index, size), index, stacks.get(name, begin), reads.get(name, UNKNOWN)))
+        seats.append(Seat(name, range_key(index, size), index, stacks.get(name, begin), reads.get(name, DEFAULT_READ)))
 
     def effective(t: Table, actor: Seat) -> float:
         """판을 시작할 때(앤티 전) 내 스택과 상대 스택 가운데 작은 쪽.
