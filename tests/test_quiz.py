@@ -35,6 +35,21 @@ class QuizTest(unittest.TestCase):
             self.assertIn("푸시폴드", spot["depth_label"])
             self.assertTrue(all(2 <= v <= 10 for v in spot["state"]["base"]["stacks"].values()))
 
+    def test_leak_spots(self):
+        # 누수 연습: 실수가 있는 누수만, 그 스팟에서 문제가 나온다(이름은 spot["leak"])
+        old = quiz.LEAK_SHARE
+        quiz.LEAK_SHARE = 1
+        try:
+            for key, check in [("sb_open", lambda s: s["hero"] == "SB" and s["spot"] == "오픈을 받음"),
+                               ("vs_3bet", lambda s: s["spot"] == "3벳을 받음"),
+                               ("lead", lambda s: s["street"] in ("턴", "리버") and "f" not in {c["token"] for c in s["choices"]})]:
+                spot = quiz.make_spot(0, leaks={key: 2, "facing_bet": 0})
+                self.assertEqual(spot["leak"], quiz.DRILLS[key])
+                self.assertTrue(check(spot), (key, spot["hero"], spot["street"], spot["spot"]))
+        finally:
+            quiz.LEAK_SHARE = old
+        self.assertNotIn("leak", quiz.make_spot(0, short=True, leaks={"sb_open": 3}))  # 푸시폴드만이면 누수 연습을 하지 않는다
+
     def test_statements_match_the_answer(self):
         for seed in range(10):
             spot = quiz.make_spot(seed)

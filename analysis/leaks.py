@@ -4,12 +4,13 @@
 """
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from pokerkit import ChipsPushing, HandHistory
 from pokerkit.notation import parse_action
 
+from simulations.board import category
 from simulations.hand import chip_divmod
 from simulations.human import dead_small_blind, position
 
@@ -153,6 +154,68 @@ def analyze(hands) -> dict[str, PlayerStats]:
     for hh in hands:
         analyze_hand(hh, stats)
     return stats
+
+
+# 스팟 문제(/quiz)가 더 자주 낼 내 누수: 키 → 이름. drill_weights가 기록에서 실수를 세고, 퀴즈는 그 비율로 스팟을 고른다
+DRILLS = {"sb_open": "SB에서 오픈을 받음", "vs_3bet": "오픈했다가 3벳을 받음",
+          "facing_bet": "포스트플랍 벳을 받음", "lead": "공격자에게 턴·리버 첫 행동"}
+VS_3BET_FOLD = 0.5  # 오프너가 3벳에 접어도 되는 비율(bots/ranges.py VS_3BET_CONTINUE의 OOP 계속 비율과 맞춘다)
+
+
+def drill_counts(hh: HandHistory, player: str, c: Counter) -> None:
+    """한 판에서 player의 누수 스팟 결정을 센다(drill_weights가 실수 수로 바꾼다)."""
+    if player not in hh.players:
+        return
+    me = hh.players.index(player)
+    dead_sb = dead_small_blind(hh.blinds_or_straddles)
+    pos = position(me, len(hh.players), dead_sb)
+    hole = next(a.split()[3] for a in hh.actions if a.startswith(f"d dh p{me + 1} "))
+    hole = [hole[:2], hole[2:]]
+    state = hh.create_state()
+    raises, opener, callers, aggressor, acted = 0, None, 0, None, set()
+    for action in hh.actions:
+        street = state.street_index
+        actor, kind = action.split()[:2]
+        if actor == "d" and kind == "db":
+            acted = set()
+        if actor != "d" and kind in ("f", "cc", "cbr"):
+            i = int(actor[1:]) - 1
+            to_call = state.checking_or_calling_amount
+            if i == me and street == 0:
+                if raises == 1 and not callers and pos == "SB":
+                    c["sb_open"] += 1
+                    c["sb_flat"] += kind == "cc"  # 콜러 없는 SB는 3벳 아니면 폴드
+                if raises == 2 and i == opener:
+                    c["vs_3bet"] += 1
+                    c["vs_3bet_fold"] += kind == "f"
+            elif i == me:
+                board = [repr(x) for x in state.get_board_cards(0)]
+                if to_call:
+                    c[f"facing_fold{street}"] += kind == "f"
+                    c[f"facing_allow{street}"] += to_call / state.total_pot_amount  # 1 - MDF: 벳 ÷ (벳 뒤 팟)
+                elif street >= 2 and not acted and aggressor not in (None, me):
+                    c["lead_spot"] += 1
+                    c["lead"] += kind == "cbr" and category(hole, board) in ("pair", "air")  # 약한 패로 공격자 앞에서 먼저 벳
+            if street == 0 and kind == "cc" and to_call and raises:
+                callers += 1
+            if kind == "cbr":
+                raises += street == 0
+                opener = i if opener is None and street == 0 else opener
+                aggressor = i
+            acted.add(i)
+        if state.can_burn_card():
+            state.burn_card("??")
+        parse_action(state, action, hh.parse_value)
+
+
+def drill_weights(hands, player: str = "나") -> dict[str, float]:
+    """DRILLS 키 → 기록에서 센 실수 수. SB 플랫 수, 3벳에 허용보다 더 접은 수, 포스트플랍 벳에 MDF와 어긋난 폴드 수
+    (스트리트마다 더 접었든 덜 접었든), 약한 패로 공격자 앞에서 먼저 벳한 수. 실수가 없으면 0."""
+    c = Counter()
+    for hh in hands:
+        drill_counts(hh, player, c)
+    return {"sb_open": c["sb_flat"], "vs_3bet": max(0.0, c["vs_3bet_fold"] - VS_3BET_FOLD * c["vs_3bet"]),
+            "facing_bet": sum(abs(c[f"facing_fold{s}"] - c[f"facing_allow{s}"]) for s in (1, 2, 3)), "lead": c["lead"]}
 
 
 def fmt(value: float | None, digits=0) -> str:

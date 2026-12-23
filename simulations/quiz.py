@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
+from analysis.leaks import DRILLS, drill_weights, load
 from bots.ranges import ORDER, combos
 from simulations.board import CATEGORIES, DECK, category, combo_class, combos_of, texture
 from simulations.icm import payouts as game_payouts
@@ -54,6 +55,9 @@ SIZE_CLOSE = 0.1  # 레인지 평균 EV가 추천 크기와 이 비율 안이면
 MIXED = 0.05  # 이 빈도 이상이면 허용
 SET_MINE = 0.05  # 셋 마이닝: 콜 금액이 유효 스택의 이 비율 미만일 때만 보기로 낸다(셋이 맞으면 크게 받을 스택이 남아 있을 때)
 RANGE_BET = 75  # 레인지의 이 %(콤보) 이상이 벳하면 레인지 벳
+LEAK_SHARE = 0.6  # 누수 연습: 이 비율의 문제는 기록에서 센 내 누수 스팟에서, 누수별 실수 수에 비례해 고른다(나머지는 무작위)
+LEAK_GAMES = 5  # 최근 이만큼의 게임 기록으로 센다
+RECORDS = Path("records")
 TEXTURES = ["레인보우", "투톤 (플러시 드로우)", "모노톤", "페어드", "연결됨 (스트레이트 가능)",
             "반쯤 연결 (스트레이트 드로우)", "끊김", "웻", "드라이"]
 
@@ -160,8 +164,52 @@ def make_base(rng: random.Random, short: bool = False) -> dict:
     return base
 
 
-def walk(rng: random.Random, postflop: bool, base: dict) -> dict | None:
-    """base(구간·스택)에서 무작위 스팟 하나. 문제를 낼 자리에 닿지 못하면(모두 폴드 등) None."""
+def aggressive(token: str) -> bool:
+    return token[0] in "rba"  # 레이즈·벳·올인
+
+
+def drill_spot(key: str, data: dict) -> bool:
+    """차례인 자리의 결정이 누수 스팟 key(DRILLS)인가."""
+    actor, tokens = data["actor"], {o["token"] for o in data["options"]}
+    raises = [h for h in data["history"] if aggressive(h["token"])]
+    if key == "sb_open":  # 콜러 없이 오픈 하나를 받은 SB
+        return not data.get("street") and actor == "SB" and len(raises) == 1 and raises[0]["token"] == "r" \
+            and not any(h["token"] == "c" for h in data["history"])
+    if key == "vs_3bet":  # 내 오픈이 3벳을 받았다
+        return not data.get("street") and len(raises) == 2 and raises[0]["seat"] == actor
+    if key == "facing_bet":
+        return bool(data.get("street")) and "f" in tokens
+    # lead: 턴·리버에서 공격자가 아닌 내가 먼저 행동한다(벳을 받지 않았다)
+    return data.get("street") in ("턴", "리버") and "f" not in tokens and street_opener(data) \
+        and last_aggressor(data) not in (None, actor)
+
+
+def last_aggressor(data: dict) -> str | None:
+    moves = data["history"] + data.get("post_history", [])
+    return next((h["seat"] for h in reversed(moves) if aggressive(h["token"])), None)
+
+
+def street_opener(data: dict) -> bool:
+    """포스트플랍에서 이 스트리트의 첫 행동인가."""
+    return bool(data.get("street")) and not any(h["street"] == data["street"] for h in data.get("post_history", []))
+
+
+_weights: dict = {}
+
+
+def leak_weights(folder: Path | None = None) -> dict[str, float]:
+    """최근 LEAK_GAMES개 게임 기록에서 센 누수별 실수 수(analysis.leaks.drill_weights). 기록이 바뀔 때만 다시 센다."""
+    paths = sorted((folder or RECORDS).glob("*.phhs"), key=lambda p: p.stat().st_mtime)[-LEAK_GAMES:]
+    key = tuple((p, p.stat().st_mtime) for p in paths)
+    if key not in _weights:
+        _weights.clear()
+        _weights[key] = drill_weights(load(paths)) if paths else {}
+    return _weights[key]
+
+
+def walk(rng: random.Random, postflop: bool, base: dict, want: str | None = None) -> dict | None:
+    """base(구간·스택)에서 무작위 스팟 하나. want(DRILLS 키)면 그 누수 스팟에서만 문제를 낸다.
+    문제를 낼 자리에 닿지 못하면(모두 폴드 등) None."""
     deck = DECK[:]
     rng.shuffle(deck)
     line, board, post = [], [], []
@@ -170,9 +218,12 @@ def walk(rng: random.Random, postflop: bool, base: dict) -> dict | None:
         if data["actor"] is None:
             if not postflop or not data.get("need"):
                 return None
+            if want == "lead" and len(board) < 4 and last_aggressor(data) == next(
+                    (x["name"] for x in data["seats"] if not x["folded"] and not x["allin"]), None):  # 다음 스트리트 첫 행동
+                return None  # 공격자가 먼저 행동하면 리드 스팟이 거의 안 나온다(포스트플랍 계산이 느려 일찍 다시 굴린다). 맞는지는 drill_spot이 본다
             board += [deck.pop() for _ in range(3 if not board else 1)]  # 다음 스트리트 카드
             continue
-        if postflop == bool(data.get("street")) and rng.random() < STOP[postflop]:
+        if postflop == bool(data.get("street")) and (drill_spot(want, data) if want else rng.random() < STOP[postflop]):
             spot = hero_spot(rng, base, line, board, post, data)
             hole = (spot["combo"][:2], spot["combo"][2:])
             # 이어 풀기 상태: 남은 덱(보드에 내 카드가 안 나오게 뺀다)과 지금까지의 줄
@@ -180,8 +231,9 @@ def walk(rng: random.Random, postflop: bool, base: dict) -> dict | None:
                                      "post": post, "hero": spot["hero"], "combo": spot["combo"]})
         token = act(rng, data, draw(rng, own_range(data)))
         ends = sum(not x["folded"] for x in data["seats"]) == 2  # 이 폴드로 판이 끝난다
-        for _ in range(FOLLOW_TRIES if postflop and not data.get("street") and ends else 0):
-            if token != "f":  # 포스트플랍 문제를 만들 때는 프리플랍에서 판이 끝나지 않게 다시 굴린다(핸드 이어 풀기와 같은 연습용 보정)
+        for _ in range(FOLLOW_TRIES if postflop and (not data.get("street") or want == "lead") and ends else 0):
+            # 포스트플랍 문제를 만들 때는 프리플랍(리드 연습이면 플랍도)에서 판이 끝나지 않게 다시 굴린다(핸드 이어 풀기와 같은 연습용 보정)
+            if token != "f":
                 break
             token = act(rng, data, draw(rng, own_range(data)))
         (post if data.get("street") else line).append(token)
@@ -369,11 +421,22 @@ def statements(data: dict, cls: str, combo: str, board: list, best: str, f: dict
     return result
 
 
-def make_spot(seed: int | None = None, short: bool = False) -> dict:
-    """무작위 스팟 문제. short면 10BB 이하 푸시폴드 프리플랍 문제만 낸다."""
+def make_spot(seed: int | None = None, short: bool = False, leaks: dict[str, float] | None = None) -> dict:
+    """무작위 스팟 문제. short면 10BB 이하 푸시폴드 프리플랍 문제만 낸다.
+    leaks(누수 키 → 실수 수)가 있으면 LEAK_SHARE의 문제를 실수 수에 비례해 고른 누수 스팟에서 낸다(spot["leak"]에 이름)."""
     rng = random.Random(seed)
     postflop = not short and rng.random() < POSTFLOP_SHARE  # 한 번 정하면 다시 뽑아도 그대로(플랍 전에 끝나 다시 뽑을 때 프리플랍으로 기울지 않게)
-    for i in range(30):
+    weights = {k: w for k, w in (leaks or {}).items() if w > 0}
+    if weights and not short and rng.random() < LEAK_SHARE:
+        want = rng.choices(list(weights), list(weights.values()))[0]
+        drill_post = want in ("facing_bet", "lead")
+        for i in range(30):
+            if i % 10 == 0:
+                base = make_base(rng)
+            spot = walk(rng, drill_post, base, want)
+            if spot:
+                return dict(spot, leak=DRILLS[want])
+    for i in range(30):  # 누수 스팟에 닿지 못했으면 무작위 문제
         if i % 10 == 0:  # 같은 구간·스택으로 몇 번 다시 진행한다(스택을 매번 새로 뿌리면 계산 캐시가 맞지 않아 느리다)
             base = make_base(rng, short)
         spot = walk(rng, postflop, base)

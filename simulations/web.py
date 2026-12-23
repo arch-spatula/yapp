@@ -303,7 +303,8 @@ def serve(hub: Hub, port: int) -> ThreadingHTTPServer:
             elif url.path == "/quiz":
                 self._send(QUIZ_PAGE.read_bytes(), "text/html; charset=utf-8")
             elif url.path == "/quiz/spot.json":  # 무작위 스팟 문제 하나(정답 포함, 페이지가 답한 뒤에 보인다)
-                self._json(quiz.make_spot(short="short" in parse_qs(url.query)))  # ?short=1: 푸시폴드 문제만
+                # ?short=1: 푸시폴드 문제만. 나머지는 내 기록의 누수 스팟을 실수 수에 비례해 더 자주 낸다
+                self._json(quiz.make_spot(short="short" in parse_qs(url.query), leaks=quiz.leak_weights()))
             elif url.path == "/reviews.json":  # 저장한 핸드 리뷰 목록
                 self._json(reviews.listing())
             elif url.path == "/review.json":  # 리뷰 하나(없으면 null)

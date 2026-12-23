@@ -170,7 +170,7 @@ function render() {
   const s = spot;
   const c = s.context, badge = (text, cls = "") => el("span", { className: "badge " + cls }, text);
   // 토너먼트: 구간(강조) · 게임 · 남은/지급 인원 · 머니까지(3명 이하면 강조)
-  const tournament = el("div", { className: "badges" }, badge(c.phase, "phase"), badge(c.structure),
+  const tournament = el("div", { className: "badges" }, ...(s.leak ? [badge(`누수 연습 · ${s.leak}`, "hot")] : []), badge(c.phase, "phase"), badge(c.structure),
     badge(`남은 ${c.left}명 · ${c.paid}명 지급`), badge(c.to_money ? `머니까지 ${c.to_money}명` : "머니 인", c.to_money && c.to_money <= 3 ? "hot" : ""));
   // 테이블: 인원 · 평균 스택 · 지금 상황(핸드가 끝났으면 끝난 사유)
   const now = s.end ? `핸드 끝 · ${s.spot}` : (s.spot.startsWith(s.street) ? s.spot : `${s.street} · ${s.spot}`);
