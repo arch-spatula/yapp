@@ -97,6 +97,21 @@ class RangeDataTest(unittest.TestCase):
         self.assertEqual(vs_open_key("BTN", "SB"), "BTN.SB")
         self.assertEqual(vs_open_key("BTN/SB", "BB"), "SB.BB")  # 헤즈업
         self.assertEqual(vs_open_key("SB", "CO"), "SB.BB")  # SB 앞의 림퍼는 가까운 표로 대신한다
+        self.assertEqual(vs_open_key("UTG+1", "BTN"), "EP.LATE")  # 앞 포지션 오픈에 CO·BTN은 따로
+        self.assertEqual(vs_open_key("UTG+1", "HJ"), "EP.IP")
+
+    def test_early_three_bet_wider_than_four_bet(self):
+        # 앞 포지션 오픈에 대한 3벳 밸류는 4벳 밸류(QQ+·AK)보다 넓고, CO·BTN은 HJ보다 넓다
+        four = parse(RANGES["vs_3bet"]["IP"]["raise"])
+        ip, late = (parse(RANGES["vs_open"]["EP"][k]["raise"]) for k in ("IP", "LATE"))
+        self.assertTrue(four < ip < late)
+
+    def test_button_bluff_three_bets_early_open(self):
+        # 레인지 표: UTG+1 오픈에 BTN은 블러프 3벳을 섞고(EV가 0보다 조금 작아도 균형 비율까지), HJ보다 넓게 3벳한다
+        from simulations.range_table import range_view
+        btn, hj = (range_view(f"size=9&start=100&ante=bb&line={line}") for line in ("f,r,f,f,f,f", "f,r,f,f"))
+        self.assertTrue(any(f["bluff"] for f in btn["strategy"].values()))
+        self.assertGreater(btn["raise_pct"], hj["raise_pct"])
 
     def test_styles_scale_ranges(self):
         self.assertGreater(percent(style_range(STATION, "vs_open.call", "CO.BB")),

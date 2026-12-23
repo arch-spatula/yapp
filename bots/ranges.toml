@@ -23,10 +23,15 @@ SB = "22+, A2s+, K2s+, Q4s+, J6s+, T6s+, 96s+, 85s+, 74s+, 64s+, 53s+, 43s, A2o+
 # 키는 [vs_open.<오픈한 자리>.<내 자리>]다. 오픈한 자리: EP(LJ보다 앞), MP(LJ·HJ), CO, BTN, SB(헤즈업 버튼 포함).
 # 내 자리: IP(오픈한 사람 뒤에서 콜드콜, 블라인드 제외), SB, BB. 앞자리 오픈일수록 강한 레인지라 더 타이트하게 받고,
 # 뒷자리 오픈(스틸)일수록 3벳(블러프 포함)과 BB 디펜스가 넓어진다. SB는 BB가 뒤에 남아 있어 콜보다 3벳 위주다.
-[vs_open.EP.IP]
-raise = "QQ+, AKs, AKo, A5s"
+[vs_open.EP.IP]  # 앞 포지션 오픈에 LJ·HJ 등 포지션 있는 자리. 3벳 밸류는 4벳 밸류(QQ+·AK)보다 한 단계 넓다
+raise = "JJ+, AKs, AKo, AQs, KQs, A5s"
 bluff = "A5s"
-call = "JJ-77, AQs-AJs, KQs, KJs, QJs, JTs, T9s, AQo"
+call = "TT-77, AJs, KJs, QJs, JTs, T9s, AQo"
+
+[vs_open.EP.LATE]  # CO·BTN: 조금 더 넓게 3벳하고, 콜은 줄여 3벳 아니면 폴드 쪽으로
+raise = "JJ+, AKs, AKo, AQs, AJs, KQs, AQo, A5s-A4s"
+bluff = "A5s-A4s"
+call = "TT-77, ATs, KJs, QJs, JTs, T9s"
 
 [vs_open.EP.SB]
 raise = "QQ+, AKs, AKo, A5s"

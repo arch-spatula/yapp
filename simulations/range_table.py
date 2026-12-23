@@ -5,7 +5,7 @@
 (언노운·레크·레귤러·기준 또는 특정 성향·습관)에 맞춰 콜 폭과 블러프 빈도를 조정한다. 읽음이 없으면 언노운(필드 평균)이다.
 
 레이즈 레인지는 밸류와 블러프로 나눈다. 밸류와 콜은 ranges.toml의 기준 표(가정값)를 쓰고, 블러프는 손으로 고르지 않는다.
-밸류·콜이 아닌 모든 핸드에 대해 레이즈의 EV를 계산해 0보다 큰 핸드만 블러프 후보로 둔다:
+밸류·콜이 아닌 모든 핸드에 대해 레이즈의 EV를 계산해 0보다 큰(3벳 이상은 팟의 BLUFF_SLACK만큼 작은 것까지) 핸드만 블러프 후보로 둔다:
   EV = 모두 폴드할 확률 × 팟 + 콜받을 확률 × (에퀴티 × 실현율 × 콜받은 팟 − 내가 더 넣는 칩) − 다시 올려질 확률 × 내가 더 넣는 칩
 폴드·콜·다시 올릴 확률은 받는 사람들이 이 줄에서 실제로 한 액션의 레인지와, 내 레이즈를 받았을 때 계속하는 레인지로
 구한다(둘 다 읽음으로 넓히거나 좁히고, 내 카드가 막는 콤보를 뺀다). 에퀴티는 simulations/equity.json(몬테카를로) 표다.
@@ -71,6 +71,7 @@ REALIZATION = {"IP": 0.9, "OOP": 0.75}  # 콜받고 플랍을 보면 에퀴티�
 SUITED, OFFSUIT = 1.1, 0.85
 GAP_PLAY = {0: 1.05, 1: 1.05, 2: 1.0}  # 두 카드 사이 빈 랭크 수 → 배율(그보다 크면 GAP_WIDE)
 GAP_WIDE = 0.95
+BLUFF_SLACK = 0.02  # 레이즈 EV가 팟의 이만큼 아래(0보다 조금 작은)까지 블러프 후보로 둔다. 균형에서 블러프는 폴드와 EV가 거의 같은 핸드다(가정)
 PRE_MIX = 0.006  # 프리플랍 블러프·오픈 빈도 섞기의 폭(τ = 팟 × 이 값, BB). 클수록 경계 근처를 넓게 섞는다(가정)
 MIN_FREQ = 0.05  # 이보다 낮은 빈도는 0으로 본다
 JAM_SPR = 3  # 포스트플랍에서 남은 스택이 팟의 이만큼보다 크면 올인을 추천하지 않는다
@@ -805,17 +806,20 @@ def add_bluffs(t: Table, actor: Seat, depth: str, strategy: dict, taken, raise_o
         strategy.clear()
         strategy.update({h: (f, 0.0) for h, f in soft_fill(all_evs, before, tau).items()})
         evs = {h: ev for h, ev in all_evs.items() if h not in original}
-    else:  # 밸류·콜이 아닌 후보를 레이즈 EV로 섞어 팟 오즈만큼의 블러프를 넣는다
+    else:  # 밸류·콜이 아닌 후보를 레이즈 EV로 섞어 팟 오즈만큼의 블러프를 넣는다(EV가 0보다 조금 작은 핸드까지)
         evs = {h: raise_ev(h, t, actor, to, jam, people) for h in GRID_HANDS if h not in taken}
-        strategy.update({h: (f, 0.0) for h, f in soft_fill(evs, before * share / (1 - share), tau).items()})
+        slack = BLUFF_SLACK * t.pot
+        strategy.update({h: (f, 0.0) for h, f in soft_fill({h: ev + slack for h, ev in evs.items()},
+                                                           before * share / (1 - share), tau).items()})
     bluff = frozenset(h for h, f in strategy.items() if h not in original and f[0])
-    candidates = sum(ev > 0 for ev in evs.values())
+    candidates = sum(ev > (0 if keep_size else -BLUFF_SLACK * t.pot) for ev in evs.values())
     fold_all = 1.0
     for r in people:
         fold_all *= 1 - (sum(map(combos, r.reraise | r.call)) / sum(map(combos, r.range)) if r.range else 0)
-    notes.append(f"모두 폴드 {fold_all:.0%} · +EV 후보 {candidates}개 중 블러프 {len(bluff)}개")
+    notes.append(f"모두 폴드 {fold_all:.0%} · 블러프 후보 {candidates}개 중 {len(bluff)}개")
     details.append(f"{raise_option['label']}에 받는 {len(people)}명이 모두 폴드할 확률 {fold_all:.0%}(카드 제거 전). "
-                   f"밸류·콜이 아닌 {len(evs)}개 핸드 가운데 레이즈 EV가 0보다 큰 후보 {candidates}개를, "
+                   f"밸류·콜이 아닌 {len(evs)}개 핸드 가운데 레이즈 EV가 "
+                   + ("0보다 큰" if keep_size else f"−{BLUFF_SLACK * t.pot:.2f}BB(팟의 {BLUFF_SLACK:.0%})보다 큰") + f" 후보 {candidates}개를, "
                    f"받는 사람({main.seat.name})의 팟 오즈({share:.0%})만큼의 블러프 비율까지 EV에 따라 빈도를 섞어 넣었다"
                    + (" (오픈은 모든 핸드를 EV로 섞어 기준 표 크기만큼 연다)." if keep_size else "."))
     return bluff, evs

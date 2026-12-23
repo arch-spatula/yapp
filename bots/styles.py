@@ -506,10 +506,11 @@ def seat_position(state: State, index: int) -> str:
 
 
 def vs_open_key(opener_pos: str, my_pos: str) -> str:
-    """오픈을 받았을 때 쓸 vs_open 키('EP.BB' 꼴). 블라인드가 아니면 오픈한 사람 뒤의 콜드콜(IP)로 본다."""
+    """오픈을 받았을 때 쓸 vs_open 키('EP.BB' 꼴). 블라인드가 아니면 오픈한 사람 뒤의 콜드콜(IP)로 보고,
+    CO·BTN 전용 표(LATE)가 있으면 그것을 쓴다."""
     opener = OPENER_GROUP[opener_pos]
-    me = my_pos if my_pos in ("SB", "BB") else "IP"
     table = RANGES["vs_open"][opener]
+    me = my_pos if my_pos in ("SB", "BB") else "LATE" if my_pos in ("CO", "BTN") and "LATE" in table else "IP"
     return f"{opener}.{me if me in table else next(iter(table))}"  # 오픈한 사람 앞의 림퍼 등은 가까운 표로 대신한다
 
 
