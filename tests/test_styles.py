@@ -602,3 +602,56 @@ def _quiet_state():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpponentReadTest(unittest.TestCase):
+    """숙련된 봇이 상대의 포스트플랍 폴드율을 관찰해 과폴드·콜링 스테이션으로 태그하고 헤즈업에서 노린다."""
+
+    def test_counts_folds_to_postflop_bets(self):
+        # BB가 체크, 버튼 벳, BB 폴드 → BB는 벳을 한 번 받고 접었다. 버튼은 받은 벳이 없다
+        state = flop_state(["7h2c", "AsKd"], "Ks9c4d")
+        state.check_or_call()
+        state.complete_bet_or_raise_to(400)
+        state.fold()
+        self.assertEqual(styles.faced_bets(state), [(0, True)])
+        bot = StyleBot(TAG, random.Random(0))
+        bot.hand_start(["bb", "btn"], state)
+        bot.hand_over(state)
+        self.assertEqual(bot.reads, {"bb": [1, 1]})
+
+    def test_tags_need_samples(self):
+        bot = StyleBot(TAG, random.Random(0))
+        bot.reads = {"few": [5, 5], "folder": [20, 16], "station": [20, 2], "normal": [20, 9]}
+        self.assertEqual([bot.tag(n) for n in ("few", "folder", "station", "normal", "unseen")],
+                         [None, styles.TAG_OVERFOLD, styles.TAG_STATION, None, None])
+
+    def bot_on_turn(self, style, hand, read, seed):
+        # 레이저(버튼, 1번)가 플랍 C벳·콜을 받고 턴에 체크를 받았다. 상대(BB)에 대한 관찰은 read
+        state = flop_state(["QhJh", hand], "Kc7s2h")
+        state.check_or_call()
+        state.complete_bet_or_raise_to(400)
+        state.check_or_call()
+        state.deal_board("4d")
+        state.check_or_call()
+        bot = StyleBot(style, random.Random(seed))
+        bot.hand_start(["bb", "btn"], state)
+        bot.reads = {"bb": read}
+        before = len(state.operations)
+        bot.act(state)
+        return type(state.operations[before]).__name__
+
+    def bets(self, style, hand, read):
+        return sum(self.bot_on_turn(style, hand, read, seed) == "CompletionBettingOrRaisingTo" for seed in range(100))
+
+    def test_bluffs_overfolder_more(self):
+        # 에어(63s, K72-4 보드에서 페어도 드로우도 아님)로 턴 벳: 과폴드에게 훨씬 자주, 숙련되지 않은 성향(피쉬)은 그대로
+        normal, folder = [20, 9], [20, 16]
+        self.assertGreater(self.bets(BALANCED_REG, "6s3s", folder), self.bets(BALANCED_REG, "6s3s", normal) + 25)
+        self.assertEqual(self.bets(FISH, "6s3s", folder), self.bets(FISH, "6s3s", normal))
+
+    def test_value_bets_thin_and_stops_bluffing_against_station(self):
+        # 세컨드 페어(7)는 보통 턴에 체크하지만 콜링 스테이션에게는 밸류 벳한다. 에어 블러프는 줄인다
+        normal, station = [20, 9], [20, 2]
+        self.assertEqual(self.bets(BALANCED_REG, "7d6d", normal), 0)
+        self.assertEqual(self.bets(BALANCED_REG, "7d6d", station), 100)
+        self.assertLess(self.bets(BALANCED_REG, "6s3s", station), self.bets(BALANCED_REG, "6s3s", normal))

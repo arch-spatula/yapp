@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 
-from pokerkit import (BoardDealing, CheckingOrCalling, CompletionBettingOrRaisingTo, Label, StandardHighHand,
+from pokerkit import (BoardDealing, CheckingOrCalling, CompletionBettingOrRaisingTo, Folding, Label, StandardHighHand,
                       State)
 
 from bots.ranges import RANGES, chen, hand_class, parse, scale, vs_3bet_key
@@ -71,6 +71,14 @@ DRY_BET, WET_BET = 1 / 3, 3 / 4  # 플랍 베팅 크기(팟 대비): 마른 보�
 OVERBET, OVERBET_CHANCE = 1.25, 0.3  # 리버에서 트립스 이상이나 블러프로 오버벳할 크기와 확률
 # 숙련된 성향의 MDF 방어(봇끼리 헤즈업에서 플랍 벳에 60%, 레이즈에 82%를 접고 리버 벳에는 19%만 접었다)
 FLOAT = 0.9  # 플랍에서 팟 절반 이하 벳을 받았을 때 A 하이·오버카드 둘·백도어 플러시 드로우로 콜(플로트)할 확률
+# 상대 관찰(1단계): 숙련된 성향은 같은 테이블의 판을 보며 상대별로 포스트플랍 벳을 받았을 때 접은 비율을 센다.
+# 사전값을 섞은 비율((폴드 + READ_PRIOR × READ_WEIGHT) / (받은 벳 + READ_WEIGHT))이 기준을 넘으면 태그하고 헤즈업에서 노린다.
+# 현실의 레귤러보다 조금 빨리(받은 벳 READ_MIN번부터) 알아채게 했다. 노리는 세기는 savvy에 비례한다(피쉬·초보는 노리지 않는다).
+READ_PRIOR, READ_WEIGHT, READ_MIN = 0.45, 10, 12
+TAG_OVERFOLD, TAG_STATION = "과폴드", "콜링 스테이션"
+OVERFOLD_AT, STATION_AT = 0.6, 0.25  # 이 폴드율 이상이면 과폴드, 이하면 콜링 스테이션
+OVERFOLD_BLUFF = 0.6  # 과폴드에게는 에어로도 이 확률(× savvy)까지 벳한다(모든 스트리트)
+STATION_BLUFF_CUT = 0.9  # 콜링 스테이션에게는 이 확률(× savvy)로 블러프·세미블러프를 접고, 약한 페어도 턴·리버에 밸류 벳한다
 SB_FLAT_TO_3BET = 0.3  # SB에서 앞에 콜러 없이 오픈을 받으면 3벳 아니면 폴드: 콜하던 핸드 중 강한 이만큼(콤보)을 3벳으로 올린다
 RIVER_FOLD_BET = 2 / 3  # 리버에서 팟의 이만큼 이상 벳을 받으면 약한 페어는 접는다(봇의 리버 벳은 밸류 위주다)
 
@@ -540,6 +548,23 @@ def previous_aggressor(state: State) -> int | None:
     return previous
 
 
+def faced_bets(state: State) -> list[tuple[int, bool]]:
+    """포스트플랍에서 벳·레이즈를 받고 행동한 (플레이어, 접었는가) 목록. 상대 관찰에 쓴다."""
+    result, bets, flop = [], {}, False
+    for operation in state.operations:
+        if isinstance(operation, BoardDealing):
+            flop, bets = True, {}
+        elif flop and isinstance(operation, (Folding, CheckingOrCalling, CompletionBettingOrRaisingTo)):
+            i = operation.player_index
+            if max(bets.values(), default=0) > bets.get(i, 0):
+                result.append((i, isinstance(operation, Folding)))
+            if isinstance(operation, CompletionBettingOrRaisingTo):
+                bets[i] = operation.amount
+            elif isinstance(operation, CheckingOrCalling):
+                bets[i] = bets.get(i, 0) + operation.amount
+    return result
+
+
 def street_actions(state: State) -> list[tuple[int, bool]]:
     """지금 스트리트에서 행동한 (플레이어, 베팅·레이즈였는지) 순서. 폴드는 뺀다."""
     actions = []
@@ -562,6 +587,19 @@ class StyleBot:
         self._now = style  # 이번 결정에 쓰는 성향(버블 압박을 반영한다)
         self._bet_streets: set[int] = set()  # 이번 판에 내가 베팅·레이즈한 포스트플랍 스트리트
         self._drew = False  # 이번 판 턴에 드로우(아웃 8개 이상)가 있었다
+        self._names = None  # 이번 판의 자리별 이름(hand_start)
+        self.reads: dict[str, list[int]] = {}  # 상대 이름 → [포스트플랍에서 받은 벳, 그중 폴드]
+
+    def hand_start(self, names: list[str], state: State) -> None:
+        self._names = names
+
+    def tag(self, name: str) -> str | None:
+        """관찰한 상대의 태그(TAG_OVERFOLD, TAG_STATION). 표본이 적거나 중간이면 None."""
+        faced, folded = self.reads.get(name, (0, 0))
+        if faced < READ_MIN:
+            return None
+        rate = (folded + READ_PRIOR * READ_WEIGHT) / (faced + READ_WEIGHT)
+        return TAG_OVERFOLD if rate >= OVERFOLD_AT else TAG_STATION if rate <= STATION_AT else None
 
     @property
     def playing(self) -> Style:
@@ -575,6 +613,11 @@ class StyleBot:
         self.on_bubble = on
 
     def hand_over(self, state: State) -> None:
+        if self.style.savvy and self._names:  # 내가 들어가지 않은 판도 본다
+            for i, folded in faced_bets(state):  # 내 기록도 쌓이지만 노리는 건 상대뿐이다
+                read = self.reads.setdefault(self._names[i], [0, 0])
+                read[0] += 1
+                read[1] += folded
         if self.tilt_hands:
             self.tilt_hands -= 1
         if self.style.tilt and self._seat is not None:
@@ -851,6 +894,14 @@ class StyleBot:
         if s.savvy and opponents > 1:  # 멀티웨이에서는 블러프를 줄인다
             bluff *= MULTIWAY_BLUFF ** (opponents - 1)
             semi_bluff *= MULTIWAY_BLUFF ** (opponents - 1)
+        # 헤즈업이면 관찰한 상대의 태그로 노린다: 과폴드에게는 블러프를 늘리고, 콜링 스테이션에게는 블러프를 접고 얇게 밸류 벳한다
+        rival = next((i for i, status in enumerate(state.statuses) if status and i != player), None)
+        tag = self.tag(self._names[rival]) if s.savvy and opponents == 1 and self._names else None
+        if tag == TAG_OVERFOLD:
+            bluff = max(bluff, OVERFOLD_BLUFF * s.savvy)
+        no_bluff = tag == TAG_STATION and self._chance(STATION_BLUFF_CUT * s.savvy)
+        if no_bluff:
+            bluff = semi_bluff = 0
         to_call = state.checking_or_calling_amount
         trapping = strength >= s.trap and street < 3
 
@@ -860,7 +911,8 @@ class StyleBot:
         if to_call == 0:
             donk_spot = raiser not in (None, player) and raiser in state.actor_indices
             # 약한 페어(세컨드 페어 이하·언더페어): 턴·리버에서 벳하면 더 나쁜 패는 접고 더 좋은 패만 받으니 쇼다운 가치로 체크한다
-            weak_pair = s.savvy and street >= 2 and strength == 1 and not top_pair and not overpair and outs < 8
+            weak_pair = (s.savvy and street >= 2 and strength == 1 and not top_pair and not overpair and outs < 8
+                         and tag != TAG_STATION)
             dry_trap = s.savvy and street == 1 and opponents == 1 and dry_flop(cards) and (
                 (top_pair and self._chance(DRY_TRAP * s.savvy)) or (strength >= 3 and self._chance(SET_TRAP * s.savvy)))
             if donk_spot and self._chance(s.donk):
@@ -879,7 +931,7 @@ class StyleBot:
             elif strength >= s.bet_strength or (strength == s.bet_strength - 1 >= 1 and self._chance(s.thin_value)):
                 self._raise_to(state, self._bet(state, street, strength >= 3))
             elif (self.rng.random() < bluff or (outs >= 8 and self._chance(semi_bluff))
-                  or self._savvy_bluff(street, strength, outs, semi_bluff, opponents, cards)):
+                  or (not no_bluff and self._savvy_bluff(street, strength, outs, semi_bluff, opponents, cards))):
                 self._raise_to(state, self._bluff_bet(state, self._bet(state, street, True)))
             else:
                 state.check_or_call()
