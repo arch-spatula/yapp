@@ -450,6 +450,24 @@ class SavvyPostflopTest(unittest.TestCase):
         self.assertEqual({river("7d5d", True, seed) for seed in range(30)}, {"Folding"})
         self.assertEqual({river("Ad7d", False, seed) for seed in range(30)}, {"CompletionBettingOrRaisingTo"})
 
+    def test_no_one_pair_raise_against_river_lead(self):
+        # 레이저(버튼)가 탑페어 AK로 플랍·턴에 벳·콜을 받았고, 리버에서 BB가 먼저 벳했다: 원페어로는 레이즈하지 않는다.
+        # 플랍에서 리드를 받으면 탑페어로 가끔 레이즈한다
+        def facing_lead(street_cards):
+            moves = set()
+            for seed in range(40):
+                state = flop_state(["3s4s", "AdKd"], "Kc7s2h")
+                for card in street_cards:
+                    state.check_or_call()
+                    state.complete_bet_or_raise_to(400)
+                    state.check_or_call()
+                    state.deal_board(card)
+                state.complete_bet_or_raise_to(state.total_pot_amount // 2)
+                moves.add(decide(LAG, state, seed)[0])
+            return moves
+        self.assertNotIn("CompletionBettingOrRaisingTo", facing_lead(("5d", "9c")))
+        self.assertIn("CompletionBettingOrRaisingTo", facing_lead(()))
+
     def test_small_bet_on_paired_flop(self):
         # 페어 플랍(7♥7♣2♥)은 무늬가 둘이어도 1/3 팟으로 C벳한다
         for seed in range(30):
