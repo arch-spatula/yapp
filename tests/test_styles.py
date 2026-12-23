@@ -389,6 +389,48 @@ class SavvyPostflopTest(unittest.TestCase):
             self.assertEqual({turn("2d2h", card, seed) for seed in range(30)}, {"CheckingOrCalling"})
         self.assertEqual({turn("AdTd", "8d", seed) for seed in range(30)}, {"CompletionBettingOrRaisingTo"})
 
+    def test_floats_small_flop_bet(self):
+        # BB(0번)가 플랍 K72에서 체크 후 400(팟 1,200의 1/3)을 받으면 A 하이(AQ)로 가끔 콜한다. 팟 크기 벳이나 Q6 같은 에어는 접는다
+        def facing(hand, bet, seed):
+            state = flop_state([hand, "3s4s"], "Kc7s2h")
+            state.check_or_call()
+            state.complete_bet_or_raise_to(bet)
+            return decide(TAG, state, seed)[0]
+        self.assertEqual({facing("AdQh", 400, seed) for seed in range(40)}, {"CheckingOrCalling", "Folding"})
+        self.assertEqual({facing("AdQh", 1200, seed) for seed in range(40)}, {"Folding"})
+        self.assertEqual({facing("Qd6h", 400, seed) for seed in range(40)}, {"Folding"})
+
+    def test_defends_top_pair_against_flop_raise_only(self):
+        # 레이저(버튼)가 탑페어로 C벳하고 레이즈를 받으면 플랍에서는 콜, 턴 레이즈에는 접는다
+        state = flop_state(["3s4s", "AdKd"], "Kc7s2h")
+        state.check_or_call()
+        state.complete_bet_or_raise_to(400)
+        state.complete_bet_or_raise_to(1200)
+        self.assertEqual(decide(TAG, state)[0], "CheckingOrCalling")
+        state = flop_state(["3s4s", "AdKd"], "Kc7s2h")
+        state.check_or_call()
+        state.check_or_call()
+        state.deal_board("5d")
+        state.check_or_call()
+        state.complete_bet_or_raise_to(800)
+        state.complete_bet_or_raise_to(2400)
+        self.assertEqual(decide(TAG, state)[0], "Folding")
+
+    def test_folds_weak_pair_to_big_river_bet(self):
+        # BB(0번)의 세컨드 페어(7): 리버에서 팟 크기 벳에는 접고 1/4 팟 벳에는 콜한다. 히어로 콜러는 큰 벳에도 자주 콜한다
+        def facing(style, bet, seed=0):
+            state = flop_state(["7d6c", "3s4s"], "Kc7s2h")
+            for card in ("Td", "Jh"):
+                state.check_or_call()
+                state.check_or_call()
+                state.deal_board(card)
+            state.check_or_call()
+            state.complete_bet_or_raise_to(bet)
+            return decide(style, state, seed)[0]
+        self.assertEqual(facing(TAG, 1200), "Folding")
+        self.assertEqual(facing(TAG, 300), "CheckingOrCalling")
+        self.assertIn("CheckingOrCalling", {facing(combine(TAG, styles.HERO_CALLER), 1200, seed) for seed in range(20)})
+
     def test_small_bet_on_paired_flop(self):
         # 페어 플랍(7♥7♣2♥)은 무늬가 둘이어도 1/3 팟으로 C벳한다
         for seed in range(30):

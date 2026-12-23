@@ -69,6 +69,9 @@ DRY_TRAP = 0.3  # 헤즈업 마른 플랍(레인보우, 안 이어짐)에서 탑
 SET_TRAP = 0.4  # 같은 플랍에서 트립스 이상으로 체크(체크레이즈·턴 노림)할 확률
 DRY_BET, WET_BET = 1 / 3, 3 / 4  # 플랍 베팅 크기(팟 대비): 마른 보드와 페어 보드는 작게, 젖은 보드는 크게
 OVERBET, OVERBET_CHANCE = 1.25, 0.3  # 리버에서 트립스 이상이나 블러프로 오버벳할 크기와 확률
+# 숙련된 성향의 MDF 방어(봇끼리 헤즈업에서 플랍 벳에 60%, 레이즈에 82%를 접고 리버 벳에는 19%만 접었다)
+FLOAT = 0.9  # 플랍에서 팟 절반 이하 벳을 받았을 때 A 하이·오버카드 둘·백도어 플러시 드로우로 콜(플로트)할 확률
+RIVER_FOLD_BET = 2 / 3  # 리버에서 팟의 이만큼 이상 벳을 받으면 약한 페어는 접는다(봇의 리버 벳은 밸류 위주다)
 
 
 def blind_realization(hand: str, equity: float) -> float:
@@ -87,6 +90,15 @@ def dry_flop(board: list[str]) -> bool:
     """플랍 세 장이 모두 무늬가 다르고 스트레이트로 이어지지 않는다(세 끝수가 다섯 칸 안에 들지 않는다)."""
     values = sorted({RANK_ORDER.index(c[0]) for c in board[:3]})
     return len({c[1] for c in board[:3]}) == 3 and not (len(values) == 3 and values[2] - values[0] <= 4)
+
+
+def float_hand(ranks: list[str], hole: list[str], board: list[str]) -> bool:
+    """플랍에서 페어가 없어도 작은 벳에 따라갈 만한 패: A 하이, 보드보다 높은 카드 둘, 백도어 플러시 드로우(내 카드 포함 같은 무늬 셋)."""
+    top = max(RANK_ORDER.index(c[0]) for c in board)
+    overs = sum(RANK_ORDER.index(r) > top for r in ranks)
+    suits = Counter(c[1] for c in hole + board)
+    backdoor = any(suits[c[1]] == 3 for c in hole)
+    return "A" in ranks or overs == 2 or backdoor
 
 
 def scare_turn(board: list[str]) -> bool:
@@ -834,11 +846,11 @@ class StyleBot:
         to_call = state.checking_or_calling_amount
         trapping = strength >= s.trap and street < 3
 
+        hole_values = {RANK_ORDER.index(repr(c)[0]) for c in state.hole_cards[player]}
+        top_pair = strength == 1 and max(RANK_ORDER.index(c[0]) for c in cards) in hole_values
+        overpair = strength == 1 and len(hole_values) == 1 and min(hole_values) > max(RANK_ORDER.index(c[0]) for c in cards)
         if to_call == 0:
             donk_spot = raiser not in (None, player) and raiser in state.actor_indices
-            hole_values = {RANK_ORDER.index(repr(c)[0]) for c in state.hole_cards[player]}
-            top_pair = strength == 1 and max(RANK_ORDER.index(c[0]) for c in cards) in hole_values
-            overpair = strength == 1 and len(hole_values) == 1 and min(hole_values) > max(RANK_ORDER.index(c[0]) for c in cards)
             # 약한 페어(세컨드 페어 이하·언더페어): 턴·리버에서 벳하면 더 나쁜 패는 접고 더 좋은 패만 받으니 쇼다운 가치로 체크한다
             weak_pair = s.savvy and street >= 2 and strength == 1 and not top_pair and not overpair and outs < 8
             dry_trap = s.savvy and street == 1 and opponents == 1 and dry_flop(cards) and (
@@ -878,6 +890,17 @@ class StyleBot:
         start = state.starting_stacks[player]
         sunk = start - state.stacks[player] >= SUNK_SHARE * start
 
+        bet_share = to_call / (state.total_pot_amount - to_call)  # 받은 벳이 벳 전 팟의 몇 배인가
+        # 숙련된 성향의 MDF 방어: 작은 플랍 벳에 플로트, 플랍 레이즈에는 탑페어 이상·드로우로 버틴다, 큰 리버 벳에는 약한 페어를 접는다
+        floating = (s.savvy and street == 1 and len(bettors) == 1 and strength == 0 and bet_share <= 0.5
+                    and float_hand(hole, [repr(c) for c in state.hole_cards[player]], cards)
+                    and self._chance(FLOAT * s.savvy * (1 - call_down)))  # call_down으로 이미 따라가는 성향(균형형)은 덜 더한다
+        # 내 벳이 처음 레이즈를 받았을 때만(재레이즈·턴·리버 레이즈는 밸류 위주라 좁게 받는다). vs_raise를 정한 성향(유리대포)은 그대로 접는다
+        hold_vs_raise = (s.savvy and street == 1 and len(bettors) == 2 and s.vs_raise is None
+                         and (top_pair or overpair or outs >= 8))
+        weak_river = (s.savvy and street == 3 and strength == 1 and not top_pair and not overpair
+                      and bet_share >= RIVER_FOLD_BET and s.river_call_down is None)
+
         def fold_or_sunk_call():  # 많이 넣은 판은 아까워서 따라간다
             if sunk and self._chance(s.sunk_cost):
                 state.check_or_call()
@@ -892,7 +915,7 @@ class StyleBot:
             need = s.vs_raise if s.vs_raise is not None else s.call_strength + 1
             if strength > need:
                 self._raise_to(state, max(state.bets) * 3)
-            elif strength >= need or draw_ok or cheap:
+            elif strength >= need or draw_ok or cheap or hold_vs_raise:
                 state.check_or_call()
             else:
                 fold_or_sunk_call()
@@ -902,7 +925,9 @@ class StyleBot:
             self._raise_to(state, max(state.bets) * 3)
         elif s.savvy and street < 3 and outs >= 8 and not all_in and self._chance(SEMI_RAISE * semi_bluff):
             self._raise_to(state, max(state.bets) * 3)  # 드로우로 세미블러프 레이즈(먼저 체크했으면 체크레이즈)
-        elif strength >= s.call_strength or draw_ok or self.rng.random() < call_down:
+        elif weak_river and not draw_ok:
+            fold_or_sunk_call()
+        elif strength >= s.call_strength or draw_ok or floating or self.rng.random() < call_down:
             if pot_odds <= CRY_ODDS and strength <= s.call_strength and self._chance(s.no_commit):
                 state.fold()  # 싸게 따라갈 수 있는데 패가 약해 보여 접는다
             else:
