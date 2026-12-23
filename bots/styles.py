@@ -51,6 +51,8 @@ SHOVE_BUST_EDGE = 0.04
 POLAR_3BET = 0.4  # 뒷자리 오픈에 [polar] 블러프 핸드로 3벳할 확률. 콜러가 한 명이면(SB·BB의 스퀴즈 등) 같은 확률로 스퀴즈한다
 RESHOVE_BB = 25  # 유효스택이 이 BB 이하면 3벳 대신 올인한다([reshove] 레인지를 더한다)
 OVERCALL_DEPTH = 15  # 3벳에 콜러가 있을 때 남은 유효스택이 콜 금액의 이 배수 이상이면 [overcall] 핸드로 따라간다
+IMPLIED_BEHIND = 3  # 블라인드가 아닌 자리에서 오픈을 받았을 때 뒤에 남은 사람이 이하이고(CO·BTN) 스택이 OVERCALL_DEPTH배 이상이면
+# 같은 [overcall] 핸드(셋을 노리는 페어, 수딧 A·커넥터)로 임플라이드 오즈 콜을 한다
 LIMP_SHOVE_BB = 15  # 유효스택이 이 BB 이하이고 앞이 모두 폴드했으면 프리미엄으로 가끔 림프했다가 레이즈가 오면 올인한다
 LIMP_TRAP = 0.3
 PREMIUMS = frozenset(parse("QQ+, AKs, AKo"))
@@ -653,6 +655,15 @@ class StyleBot:
             return replace(s, call_scale=s.call_scale * (1 - BUBBLE_CAUTION * s.savvy))
         return s
 
+    def _position_call(self, state: State, player: int, group: str, opener: int, callers: int) -> frozenset[str]:
+        """블라인드가 아닌 자리에서 오픈을 받았을 때의 콜 레인지. 숙련된 성향은 깊으면 임플라이드 오즈 콜을 더한다(IMPLIED_BEHIND)."""
+        hands = self._range("vs_open.call", group)
+        behind = sum(1 for i in state.actor_indices if i not in (player, opener))
+        deep = effective_stack(state, player) >= OVERCALL_DEPTH * state.checking_or_calling_amount
+        if self._now.savvy and not callers and behind <= IMPLIED_BEHIND and deep:
+            hands = hands | self._range("overcall.call")
+        return hands
+
     def _shove_call(self, state: State, player: int, shover: int, hand: str) -> bool:
         """짧은 올인 하나를 받았을 때 콜할지: 팟오즈로 판단한다(SHOVE_COVER 설명)."""
         s = self.playing
@@ -750,7 +761,7 @@ class StyleBot:
             elif s.scared and top_bet > SCARED_RAISE * stack:
                 self._fold_or_check(state)
             elif hand in (self._blind_call(state, pos, group, opener, callers) if pos in ("SB", "BB")
-                          else self._range("vs_open.call", group)):
+                          else self._position_call(state, player, group, raisers[0], callers)):
                 if pos == "BB" and stack <= SHORT_BB * bb and self._chance(s.short_fold):
                     self._fold_or_check(state)
                 elif self._chance(s.loose_raise):

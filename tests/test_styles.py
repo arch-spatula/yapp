@@ -299,6 +299,13 @@ class SavvyPreflopTest(unittest.TestCase):
         self.assertEqual(decide(TAG, preflop(spot, "JhJs", 8))[0], "CheckingOrCalling")
         self.assertEqual(decide(TAG, preflop(spot, "QhQs", 8))[0], "CompletionBettingOrRaisingTo")
 
+    def test_implied_odds_call_in_position(self):
+        # 100BB 버튼은 UTG 오픈에 55·A7s로 콜한다(셋·플러시 임플라이드 오즈). 20BB이거나 뒤에 사람이 많은 LJ면 접는다
+        self.assertEqual(decide(TAG, preflop([(2, 500)], "5h5s", 8))[0], "CheckingOrCalling")
+        self.assertEqual(decide(TAG, preflop([(2, 500)], "Ah7h", 8))[0], "CheckingOrCalling")
+        self.assertEqual(decide(TAG, preflop([(2, 500)], "5h5s", 8, [4000] * 9))[0], "Folding")
+        self.assertEqual(decide(TAG, preflop([(2, 500)], "5h5s", 5))[0], "Folding")
+
     def test_overcall_three_bet_with_suited_connector_after_a_caller(self):
         # CO 오픈, 버튼 3벳, SB 콜 → BB가 100BB로 76s를 오버콜한다. 콜러가 없으면 접는다. 피쉬형이 아닌 숙련 성향만
         self.assertEqual(decide(TAG, preflop([(7, 500), (8, 1500), (0, "c")], "7h6h", 1))[0], "CheckingOrCalling")
