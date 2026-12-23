@@ -71,6 +71,7 @@ DRY_BET, WET_BET = 1 / 3, 3 / 4  # 플랍 베팅 크기(팟 대비): 마른 보�
 OVERBET, OVERBET_CHANCE = 1.25, 0.3  # 리버에서 트립스 이상이나 블러프로 오버벳할 크기와 확률
 # 숙련된 성향의 MDF 방어(봇끼리 헤즈업에서 플랍 벳에 60%, 레이즈에 82%를 접고 리버 벳에는 19%만 접었다)
 FLOAT = 0.9  # 플랍에서 팟 절반 이하 벳을 받았을 때 A 하이·오버카드 둘·백도어 플러시 드로우로 콜(플로트)할 확률
+SB_FLAT_TO_3BET = 0.3  # SB에서 앞에 콜러 없이 오픈을 받으면 3벳 아니면 폴드: 콜하던 핸드 중 강한 이만큼(콤보)을 3벳으로 올린다
 RIVER_FOLD_BET = 2 / 3  # 리버에서 팟의 이만큼 이상 벳을 받으면 약한 페어는 접는다(봇의 리버 벳은 밸류 위주다)
 
 
@@ -765,6 +766,12 @@ class StyleBot:
                     three_bet |= self._range("vs_open.raise", group)  # 뒷자리 오픈은 넓고 콜러는 캡돼 있어 3벳 레인지로 스퀴즈한다
             else:
                 three_bet = self._range("vs_open.raise", group)
+            posted = sorted(b for b in state.blinds_or_straddles if b)
+            # 숙련된 성향의 SB는 콜러가 없으면 3벳 아니면 폴드다(포지션 없이 뒤의 BB까지 두고 플랫하지 않는다). 동전 블라인드는 BB처럼 받는다
+            three_bet_or_fold = s.savvy and pos == "SB" and not callers and posted[0] != posted[-1]
+            if three_bet_or_fold:
+                flats = self._blind_call(state, pos, group, opener, callers) - three_bet
+                three_bet = three_bet | scale(flats, SB_FLAT_TO_3BET)
             # 폴라 블러프 3벳: 뒷자리 오픈에 콜러가 없거나 한 명(오픈에 콜한 사람의 레인지는 캡돼 있어 스퀴즈가 잘 통한다)
             polar = (s.savvy and callers <= 1 and OPENER_GROUP[opener] in ("CO", "BTN", "SB")
                      and hand in parse(RANGES["polar"]["bluff"]) and self._chance(POLAR_3BET * s.savvy))
@@ -773,7 +780,7 @@ class StyleBot:
                 raise_by(stack)  # 리쉬브·스퀴즈 올인: 얕은 스택에서는 3벳·폴드 대신 바로 올인한다
             elif hand in three_bet or polar:
                 raise_by((3 + callers) * top_bet)  # 콜러가 없으면 3배
-            elif s.scared and top_bet > SCARED_RAISE * stack:
+            elif (s.scared and top_bet > SCARED_RAISE * stack) or three_bet_or_fold:
                 self._fold_or_check(state)
             elif hand in (self._blind_call(state, pos, group, opener, callers) if pos in ("SB", "BB")
                           else self._position_call(state, player, group, raisers[0], callers)):

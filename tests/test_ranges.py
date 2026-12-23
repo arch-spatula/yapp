@@ -184,10 +184,24 @@ class PreflopSpotTest(unittest.TestCase):
         self.assertEqual(self.act(TAG, holes, ["f"] * 6 + ["r 600", "f"])[0], CALL)
 
     def test_three_bets_wider_against_late_open(self):
-        # SB(0번) TAG가 99를 들었다. UTG 오픈에는 콜, 버튼 오픈에는 3벳한다.
+        # SB(0번) TAG가 99를 들었다. 콜러가 없으면 SB는 3벳 아니면 폴드라 UTG 오픈에도 플랫하지 않고, 버튼 오픈에는 3벳한다.
         holes = ["9s9d", "8c3h", "5c5d", "Ks4c", "Qh3s", "Jd2c", "Tc4d", "9h2d", "8s4h"]
-        self.assertEqual(self.act(TAG, holes, ["r 600"] + ["f"] * 6)[0], CALL)
+        self.assertIn(self.act(TAG, holes, ["r 600"] + ["f"] * 6)[0], (FOLD, RAISE))
         self.assertEqual(self.act(TAG, holes, ["f"] * 6 + ["r 600"])[0], RAISE)
+
+    def test_small_blind_three_bets_or_folds(self):
+        # 버튼 오픈을 콜러 없이 받은 SB: 숙련된 성향(TAG)은 어떤 핸드로도 플랫하지 않는다. 피쉬는 플랫한다
+        from bots.ranges import HANDS
+        def moves(style):
+            out = set()
+            for hand in HANDS:
+                r1, r2 = hand[0], hand[1]
+                cards = r1 + "s" + r2 + ("s" if hand.endswith("s") else "h" if r1 != r2 else "d")
+                holes = [cards, "8c3h", "5c5d", "Ks4c", "Qh3s", "Jd2c", "Tc4d", "9h2d", "7d4h"]
+                out.add(self.act(style, holes, ["f"] * 6 + ["r 600"])[0])
+            return out
+        self.assertEqual(moves(TAG), {FOLD, RAISE})
+        self.assertIn(CALL, moves(FISH))
 
     def test_calls_three_bet_tighter_out_of_position(self):
         # CO(4번)가 KJo로 오픈했다가 3벳을 받았다. 뒤(BB)의 3벳이면 포지션이 있어 콜하고, 버튼의 3벳이면 포지션이 없어 접는다.
