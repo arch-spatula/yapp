@@ -431,6 +431,25 @@ class SavvyPostflopTest(unittest.TestCase):
         self.assertEqual(facing(TAG, 300), "CheckingOrCalling")
         self.assertIn("CheckingOrCalling", {facing(combine(TAG, styles.HERO_CALLER), 1200, seed) for seed in range(20)})
 
+    def test_counterfeited_two_pair(self):
+        # 레이저(버튼)가 A75 플랍에 투페어. 턴 2·리버 2로 보드가 페어가 되면 75는 7 원페어(A 원페어가 AA22로 이긴다)라
+        # 체크를 받으면 체크, 팟 벳(리버 리드)에는 레이즈하지 않고 접는다. A7은 AA77로 그대로 이기니 밸류 벳한다
+        def river(hand, bet, seed):
+            state = flop_state(["KhQh", hand], "Ac7s5h")
+            for card, size in (("2c", 400), ("2d", 1200)):
+                state.check_or_call()
+                state.complete_bet_or_raise_to(size)
+                state.check_or_call()
+                state.deal_board(card)
+            if bet:
+                state.complete_bet_or_raise_to(state.total_pot_amount)
+            else:
+                state.check_or_call()
+            return decide(LAG, state, seed)[0]
+        self.assertEqual({river("7d5d", False, seed) for seed in range(30)}, {"CheckingOrCalling"})
+        self.assertEqual({river("7d5d", True, seed) for seed in range(30)}, {"Folding"})
+        self.assertEqual({river("Ad7d", False, seed) for seed in range(30)}, {"CompletionBettingOrRaisingTo"})
+
     def test_small_bet_on_paired_flop(self):
         # 페어 플랍(7♥7♣2♥)은 무늬가 둘이어도 1/3 팟으로 C벳한다
         for seed in range(30):

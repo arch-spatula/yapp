@@ -927,7 +927,8 @@ class StyleBot:
                 state.check_or_call()
             else:
                 fold_or_sunk_call()
-        elif donked and strength >= 1 and self._chance(s.raise_donk):
+        elif (donked and strength >= 1 and self._chance(s.raise_donk)
+              and not (s.savvy and strength == 1 and not top_pair and not overpair)):  # 숙련된 성향은 약한 페어(카운터핏 포함)로 올리지 않는다
             self._raise_to(state, max(state.bets) * 3)  # 프리플랍 레이저로 동크 베팅을 받았다
         elif strength > s.bet_strength:
             self._raise_to(state, max(state.bets) * 3)
