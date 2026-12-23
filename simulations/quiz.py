@@ -57,6 +57,7 @@ MIXED = 0.05  # 이 빈도 이상이면 허용
 SET_MINE = 0.05  # 셋 마이닝: 콜 금액이 유효 스택의 이 비율 미만일 때만 보기로 낸다(셋이 맞으면 크게 받을 스택이 남아 있을 때)
 RANGE_BET = 75  # 레인지의 이 %(콤보) 이상이 벳하면 레인지 벳
 LEAK_SHARE = tuning.QUIZ_SHARE  # 누수 연습: 이 비율의 문제는 내 누수 스팟에서, 누수별 실수 수에 비례해 고른다(나머지는 무작위)
+DRILL_TRIES = 4  # 턴·리버 누수 연습은 판이 끝나지 않게 폴드를 이 배수만큼 더 다시 굴린다(포스트플랍 계산이 느려 다시 진행하는 것보다 싸다)
 LEAK_GAMES = tuning.GAMES  # 반영한 값이 없을 때 최근 이만큼의 게임 기록으로 센다
 RECORDS = Path("records")
 TEXTURES = ["레인보우", "투톤 (플러시 드로우)", "모노톤", "페어드", "연결됨 (스트레이트 가능)",
@@ -180,9 +181,22 @@ def drill_spot(key: str, data: dict) -> bool:
         return not data.get("street") and len(raises) == 2 and raises[0]["seat"] == actor
     if key == "facing_bet":
         return bool(data.get("street")) and "f" in tokens
+    if key == "river_bluff":  # 리버에서 벳을 받지 않았고, 포스트플랍에서 내 벳·레이즈를 누가 콜했다
+        return data.get("street") == "리버" and "f" not in tokens and called_after(data, actor)
     # lead: 턴·리버에서 공격자가 아닌 내가 먼저 행동한다(벳을 받지 않았다)
     return data.get("street") in ("턴", "리버") and "f" not in tokens and street_opener(data) \
         and last_aggressor(data) not in (None, actor)
+
+
+def called_after(data: dict, seat: str) -> bool:
+    """포스트플랍에서 seat의 벳·레이즈를 다른 자리가 콜했는가."""
+    last = None
+    for h in data.get("post_history", []):
+        if aggressive(h["token"]):
+            last = h["seat"]
+        elif h["token"] == "c" and last == seat and h["seat"] != seat:
+            return True
+    return False
 
 
 def last_aggressor(data: dict) -> str | None:
@@ -235,8 +249,9 @@ def walk(rng: random.Random, postflop: bool, base: dict, want: str | None = None
                                      "post": post, "hero": spot["hero"], "combo": spot["combo"]})
         token = act(rng, data, draw(rng, own_range(data)))
         ends = sum(not x["folded"] for x in data["seats"]) == 2  # 이 폴드로 판이 끝난다
-        for _ in range(FOLLOW_TRIES if postflop and (not data.get("street") or want == "lead") and ends else 0):
-            # 포스트플랍 문제를 만들 때는 프리플랍(리드 연습이면 플랍도)에서 판이 끝나지 않게 다시 굴린다(핸드 이어 풀기와 같은 연습용 보정)
+        tries = FOLLOW_TRIES * (DRILL_TRIES if want in ("lead", "river_bluff") else 1)
+        for _ in range(tries if postflop and (not data.get("street") or want in ("lead", "river_bluff")) and ends else 0):
+            # 포스트플랍 문제를 만들 때는 프리플랍(턴·리버 누수 연습이면 플랍·턴도)에서 판이 끝나지 않게 다시 굴린다(핸드 이어 풀기와 같은 연습용 보정)
             if token != "f":
                 break
             token = act(rng, data, draw(rng, own_range(data)))
@@ -433,7 +448,7 @@ def make_spot(seed: int | None = None, short: bool = False, leaks: dict[str, flo
     weights = {k: w for k, w in (leaks or {}).items() if w > 0}
     if weights and not short and rng.random() < LEAK_SHARE:
         want = rng.choices(list(weights), list(weights.values()))[0]
-        drill_post = want in ("facing_bet", "lead")
+        drill_post = want in ("facing_bet", "lead", "river_bluff")
         for i in range(30):
             if i % 10 == 0:
                 base = make_base(rng)

@@ -223,6 +223,7 @@ SCARED_RAISE = 0.15  # 프리플랍 레이즈가 스택의 이만큼을 넘으�
 CHEAP_CALL = 0.2  # 콜에 필요한 승률이 이 이하면(짧은 올인 등) 콜 기준 이상의 패는 따라간다
 # 홈게임 초보의 습관(Style의 loose_raise ~ deep_call)에 쓰는 기준. 조사된 자료가 없어 가정한 값이다.
 SHORT_BB = 25  # 스택이 이 BB 이하면 BB에서 레이즈를 받았을 때 너무 사린다(short_fold)
+JAM_4BET_BB = 40  # 숙련된 성향은 스택이 이 BB 이상일 때 4벳 이상 올인에 vs_4bet.raise(QQ+·AK)로만 콜한다
 DEEP_BB = 50  # 스택이 이 BB 이상이면 3벳 이상을 받아도 사리지 않는다(deep_call)
 SUNK_SHARE = 0.25  # 이번 판에 시작 스택의 이만큼 넘게 넣었으면 아까워서 따라간다(sunk_cost)
 CRY_ODDS = 0.25  # 콜에 필요한 승률이 이 이하인 약한 패의 콜(크라잉 콜)을 모르고 접는다(no_commit)
@@ -939,9 +940,9 @@ class StyleBot:
             else:  # 오픈과 3벳을 콜드로 받았다: 콜드 4벳·콜드콜은 아주 좁다
                 four_bet, flat = self._range("tree.raise", "cold_4bet"), self._range("tree.call", "cold_4bet")
             if s.savvy and callers and effective_stack(state, player) >= OVERCALL_DEPTH * state.checking_or_calling_amount:
-                flat = flat | self._range("overcall.call")
+                flat = flat | self._range("overcall.call")  # 3벳에 콜러가 있다: 팟오즈·임플라이드 오즈로 오버콜
             if s.savvy and self._names and TAG_TIGHT in self.tags(self._names[raisers[1]]):
-                flat = scale(flat, 1 - TIGHT_RESPECT * s.savvy)  # 타이트한 사람의 3벳은 강하다  # 3벳에 콜러가 있다: 팟오즈·임플라이드 오즈로 오버콜
+                flat = scale(flat, 1 - TIGHT_RESPECT * s.savvy)  # 타이트한 사람의 3벳은 강하다
             if hand in four_bet:
                 raise_by(2.2 * top_bet)
             elif hand in flat and not (s.scared and top_bet > SCARED_RAISE * stack):
@@ -952,8 +953,9 @@ class StyleBot:
                 self._fold_or_check(state)
         elif hand in self._range("vs_4bet.raise"):
             raise_by(stack)
-        elif hand in self._range("vs_4bet.call"):
-            state.check_or_call()
+        elif hand in self._range("vs_4bet.call") and not (
+                s.savvy and stack >= JAM_4BET_BB * bb and any(state.statuses[i] and not state.stacks[i] for i in raisers)):
+            state.check_or_call()  # 숙련된 성향은 깊은 스택의 4벳 올인을 콜 범위(JJ·AQs)로 받지 않는다(올릴 범위 QQ+·AK만)
         else:
             self._fold_or_check(state)
 

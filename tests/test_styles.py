@@ -784,3 +784,23 @@ class OpponentReadStage2Test(unittest.TestCase):
             return type(state.operations[before]).__name__
         self.assertEqual(respond({}), "CheckingOrCalling")
         self.assertEqual(respond({"cr_chances": 4, "cr": 2}), "Folding")
+
+
+class FourBetJamTest(unittest.TestCase):
+    def respond(self, hand, chips):
+        # HJ(6번)가 오픈, CO(7번) 봇이 3벳, HJ가 4벳 올인. 봇은 hand를 들고 있다
+        state = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)([chips] * 9, 9)
+        for hole in ["2c3d", "4h5s", "Ks2d", "Qc3h", "Jd4c", "Th2s", "9c3s", hand, "6d2h"]:
+            state.deal_hole(hole)
+        for action in ["f", "f", "f", "f", "600", "1800", "f", "f", "f", str(chips)]:
+            state.fold() if action == "f" else state.complete_bet_or_raise_to(int(action))
+        bot = StyleBot(TAG, random.Random(0))
+        before = len(state.operations)
+        bot.act(state)
+        return type(state.operations[before]).__name__
+
+    def test_calls_deep_jam_only_with_premiums(self):
+        self.assertEqual(self.respond("JsJh", 20000), "Folding")  # 100BB 올인은 JJ로 받지 않는다
+        self.assertEqual(self.respond("AhQh", 20000), "Folding")
+        self.assertEqual(self.respond("QsQh", 20000), "CheckingOrCalling")
+        self.assertEqual(self.respond("JsJh", 6000), "CheckingOrCalling")  # 30BB면 그대로 콜

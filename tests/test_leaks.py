@@ -125,3 +125,10 @@ class DrillWeightsTest(unittest.TestCase):
         self.assertAlmostEqual(weights["facing_bet"], 600 / 1800)  # 플랍 벳(팟 1200에 600)에 콜: 허용 폴드 1/3만큼 덜 접었다
         self.assertEqual(drill_weights(hands, "C")["vs_3bet"], 0.0)
         self.assertEqual(drill_weights(hands[1:2], "C")["vs_3bet"], 0.5)
+
+    def test_river_bluff_into_caller(self):
+        # A(SB)가 플랍 벳을 콜받고, 리버에 노메이드(2c3d)로 팟 1600에 1200을 벳해 콜받았다: 본전이면 4/7까지 콜받아도 된다
+        bluff = hand("'p3 f', 'p4 f', 'p1 cbr 400', 'p2 cc', 'd db KcQd9h', 'p1 cbr 400', 'p2 cc', 'd db 8s', 'p1 cc', 'p2 cc', "
+                     "'d db Th', 'p1 cbr 1200', 'p2 cc', 'p1 sm 2c3d', 'p2 sm 4h5s'")
+        self.assertAlmostEqual(drill_weights([bluff], "A")["river_bluff"], 1 - 1600 / 2800)
+        self.assertEqual(drill_weights([bluff], "B")["river_bluff"], 0)

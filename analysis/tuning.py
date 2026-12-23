@@ -24,6 +24,7 @@ PUNISHERS = {
     "facing_bet_over": ["LAG", "LAG+CHECK_RAISER", "GLASS_CANNON", "BALANCED_REG"],  # 에어로 배럴·레이즈
     "facing_bet_under": ["TAG", "TAG+CHECK_RAISER", "NIT+TRAPPER"],  # 밸류 위주로 벳한다
     "lead": ["LAG", "LAG+CHECK_RAISER"],  # 먼저 한 벳에 자주 레이즈한다(raise_donk)
+    "river_bluff": ["TAG+HERO_CALLER"],  # 리버에 가볍게 콜한다
 }
 
 

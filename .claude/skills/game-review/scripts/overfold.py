@@ -101,7 +101,7 @@ def main():
 
     folds = [r for r in rows if r["act"] == "폴드"]
     bad = [r for r in folds if r["eq"] >= r["price"]]
-    print(f"\n폴드 {len(folds)}번 중 상대 실제 핸드 상대 에쿼티 ≥ 콜 가격(결과적으로 콜이 이득) {len(bad)}번 ({100*len(bad)/len(folds):.0f}%)")
+    print(f"\n폴드 {len(folds)}번 중 상대 실제 핸드 상대 에쿼티 ≥ 콜 가격(결과적으로 콜이 이득) {len(bad)}번 ({100*len(bad)/max(1, len(folds)):.0f}%)")
     by = defaultdict(lambda: [0, 0])
     for r in folds: by[r["kind"]][0] += 1; by[r["kind"]][1] += r["eq"] >= r["price"]
     for kd, (a, b) in sorted(by.items(), key=lambda x: -x[1][0]): print(f"  {kd:10} 폴드 {a:3}번, 그중 이득이던 콜 {b:3}번 ({100*b/a:.0f}%)")

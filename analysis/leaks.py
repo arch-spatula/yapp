@@ -158,7 +158,8 @@ def analyze(hands) -> dict[str, PlayerStats]:
 
 # 스팟 문제(/quiz)가 더 자주 낼 내 누수: 키 → 이름. drill_weights가 기록에서 실수를 세고, 퀴즈는 그 비율로 스팟을 고른다
 DRILLS = {"sb_open": "SB에서 오픈을 받음", "vs_3bet": "오픈했다가 3벳을 받음",
-          "facing_bet": "포스트플랍 벳을 받음", "lead": "공격자에게 턴·리버 첫 행동"}
+          "facing_bet": "포스트플랍 벳을 받음", "lead": "공격자에게 턴·리버 첫 행동",
+          "river_bluff": "콜한 상대에게 리버 벳"}
 VS_3BET_FOLD = 0.5  # 오프너가 3벳에 접어도 되는 비율(bots/ranges.py VS_3BET_CONTINUE의 OOP 계속 비율과 맞춘다)
 
 
@@ -173,6 +174,7 @@ def drill_counts(hh: HandHistory, player: str, c: Counter) -> None:
     hole = [hole[:2], hole[2:]]
     state = hh.create_state()
     raises, opener, callers, aggressor, acted = 0, None, 0, None, set()
+    called_me = bluffing = False  # 포스트플랍에서 내 벳·레이즈를 누가 콜했다, 리버에 노메이드로 벳하고 응답을 기다린다
     for action in hh.actions:
         street = state.street_index
         actor, kind = action.split()[:2]
@@ -190,12 +192,24 @@ def drill_counts(hh: HandHistory, player: str, c: Counter) -> None:
                     c["vs_3bet_fold"] += kind == "f"
             elif i == me:
                 board = [repr(x) for x in state.get_board_cards(0)]
+                if street == 3 and not to_call and called_me and kind == "cbr" and category(hole, board) == "air":
+                    bet = int(action.split()[2])
+                    c["river_bluff"] += 1
+                    c["river_bluff_allow"] += state.total_pot_amount / (state.total_pot_amount + bet)  # 본전인 블러프가 콜받는 비율
+                    bluffing = True
                 if to_call:
                     c[f"facing_fold{street}"] += kind == "f"
                     c[f"facing_allow{street}"] += to_call / state.total_pot_amount  # 1 - MDF: 벳 ÷ (벳 뒤 팟)
                 elif street >= 2 and not acted and aggressor not in (None, me):
                     c["lead_spot"] += 1
                     c["lead"] += kind == "cbr" and category(hole, board) in ("pair", "air")  # 약한 패로 공격자 앞에서 먼저 벳
+            if i != me and street and kind == "cc" and to_call and aggressor == me:
+                called_me = True
+                c["river_bluff_called"] += bluffing
+                bluffing = False
+            elif i != me and bluffing:  # 폴드(블러프 성공) 또는 레이즈(실패)
+                c["river_bluff_called"] += kind == "cbr"
+                bluffing = False
             if street == 0 and kind == "cc" and to_call and raises:
                 callers += 1
             if kind == "cbr":
@@ -210,7 +224,8 @@ def drill_counts(hh: HandHistory, player: str, c: Counter) -> None:
 
 def drill_weights(hands, player: str = "나") -> dict[str, float]:
     """DRILLS 키 → 기록에서 센 실수 수. SB 플랫 수, 3벳에 허용보다 더 접은 수, 포스트플랍 벳에 MDF와 어긋난 폴드 수
-    (스트리트마다 더 접었든 덜 접었든), 약한 패로 공격자 앞에서 먼저 벳한 수. 실수가 없으면 0."""
+    (스트리트마다 더 접었든 덜 접었든), 약한 패로 공격자 앞에서 먼저 벳한 수, 내 벳을 콜한 상대에게 노메이드로 리버 벳해
+    본전보다 더 콜받은 수. 실수가 없으면 0."""
     c = Counter()
     for hh in hands:
         drill_counts(hh, player, c)
@@ -224,7 +239,8 @@ def overfolds(c: Counter) -> bool:
 
 def weights_of(c: Counter) -> dict[str, float]:
     return {"sb_open": c["sb_flat"], "vs_3bet": max(0.0, c["vs_3bet_fold"] - VS_3BET_FOLD * c["vs_3bet"]),
-            "facing_bet": sum(abs(c[f"facing_fold{s}"] - c[f"facing_allow{s}"]) for s in (1, 2, 3)), "lead": c["lead"]}
+            "facing_bet": sum(abs(c[f"facing_fold{s}"] - c[f"facing_allow{s}"]) for s in (1, 2, 3)), "lead": c["lead"],
+            "river_bluff": max(0.0, c["river_bluff_called"] - c["river_bluff_allow"])}
 
 
 def fmt(value: float | None, digits=0) -> str:

@@ -50,6 +50,15 @@ class QuizTest(unittest.TestCase):
             quiz.LEAK_SHARE = old
         self.assertNotIn("leak", quiz.make_spot(0, short=True, leaks={"sb_open": 3}))  # 푸시폴드만이면 누수 연습을 하지 않는다
 
+    def test_river_bluff_spot(self):
+        # 리버에서 벳을 받지 않았고, 포스트플랍에서 내 벳을 누가 콜했다
+        data = {"actor": "BTN", "street": "리버", "options": [{"token": "x"}, {"token": "b5"}], "history": [],
+                "post_history": [{"seat": "BB", "token": "x", "street": "플랍"}, {"seat": "BTN", "token": "b3", "street": "플랍"},
+                                 {"seat": "BB", "token": "c", "street": "플랍"}, {"seat": "BB", "token": "x", "street": "리버"}]}
+        self.assertTrue(quiz.drill_spot("river_bluff", data))
+        self.assertFalse(quiz.drill_spot("river_bluff", dict(data, actor="BB")))  # BB는 콜한 쪽이다
+        self.assertFalse(quiz.drill_spot("river_bluff", dict(data, street="턴")))
+
     def test_statements_match_the_answer(self):
         for seed in range(10):
             spot = quiz.make_spot(seed)
