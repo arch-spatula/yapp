@@ -4,8 +4,8 @@ realization.py는 봇끼리 쳐서 실현율을 쟀다. 봇은 손 세기를 범
 핸드가 높게 나온다. 여기서는 두 사람이 서로에게 맞춰 치는 균형(근사)에서 잰다.
 
 추상화(가정):
-- 카드: 스트리트마다 버킷 = 메이드 단계(11) × 드로우 단계(4, 리버는 없음). 정보 집합은 지금 스트리트 버킷과 베팅 기록이다
-  (앞 스트리트 버킷은 잊는다).
+- 카드: 스트리트마다 버킷 = 메이드 단계(11) × 드로우 단계(4, 리버는 없음). A하이는 키커 강약으로, 플랍은 백도어 드로우로도
+  나눈다. 정보 집합은 지금 스트리트 버킷과 베팅 기록이다(앞 스트리트 버킷은 잊는다).
 - 베팅: 스트리트마다 벳 크기 하나(SIZES), 레이즈는 상대 벳의 RAISE배로 한 번까지. 스택의 JAM_SHARE를 넘으면 올인.
 - 두 사람의 시작 스택은 같다(사이드 팟이 없다).
 """
@@ -84,11 +84,30 @@ def draw_tier(hole, board) -> int:
     return max(2 if flush else 0, straight)
 
 
-def bucket(hole, board) -> int:
+def backdoor_tier(hole, board) -> int:
+    """플랍의 백도어 드로우: 0 없음, 1 백도어 스트레이트·넛이 아닌 백도어 플러시, 2 넛 백도어 플러시·백도어 둘 다."""
+    cards = list(hole) + list(board)
+    flush = 0
+    for suit in {c[1] for c in hole}:
+        if sum(1 for c in cards if c[1] == suit) == 3:
+            mine = max(VALUES[c[0]] for c in hole if c[1] == suit)
+            higher = [v for v in range(mine + 1, 15) if not any(VALUES[c[0]] == v and c[1] == suit for c in board)]
+            flush = max(flush, 2 if not higher else 1)
+    values = {VALUES[c[0]] for c in cards}
+    values |= {1} if 14 in values else set()
+    mine = {VALUES[c[0]] for c in hole}
+    mine |= {1} if 14 in mine else set()
+    straight = any(len(values & set(range(low, low + 5))) >= 3 and mine & set(range(low, low + 5)) for low in range(1, 11))
+    return 2 if flush == 2 or (flush and straight) else 1 if flush or straight else 0
+
+
+def bucket(hole, board) -> tuple:
+    """(메이드 단계, A하이 키커가 Q 이상인가, 드로우 단계, 백도어 단계). 쓰지 않는 자리는 0이다."""
     made = made_tier(hole, board)
+    kicker = int(made == 1 and min(VALUES[c[0]] for c in hole) >= 12)
     if len(board) == 5 or made >= 6:
-        return made * 4
-    return made * 4 + draw_tier(hole, board)
+        return made, kicker, 0, 0
+    return made, kicker, draw_tier(hole, board), backdoor_tier(hole, board) if len(board) == 3 else 0
 
 
 # ── 게임 ───────────────────────────────────────────────────────────────

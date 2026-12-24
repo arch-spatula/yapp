@@ -1,7 +1,7 @@
 import random
 import unittest
 
-from simulations.postflop_solver import Solver, bucket, draw_tier, made_tier
+from simulations.postflop_solver import Solver, backdoor_tier, bucket, draw_tier, made_tier
 
 
 class BucketTest(unittest.TestCase):
@@ -24,7 +24,16 @@ class BucketTest(unittest.TestCase):
         self.assertEqual(draw_tier(("Kd", "Qc"), ("9s", "Th", "2c")), 1)  # K Q T 9: J만 아웃
         self.assertEqual(draw_tier(("Qd", "Jc"), ("9s", "Th", "2c")), 2)  # Q J T 9: K와 8 아웃
         self.assertEqual(draw_tier(("Kd", "4c"), ("9s", "Th", "2c")), 0)
-        self.assertEqual(bucket(("Ah", "5h"), ("Kh", "9h", "2c", "3d", "7s")), 4)  # 리버는 드로우가 없다(A하이)
+        self.assertEqual(bucket(("Ah", "5h"), ("Kh", "9h", "2c", "3d", "7s")), (1, 0, 0, 0))  # 리버는 드로우가 없다(A하이)
+
+    def test_ace_kicker_and_backdoors(self):
+        self.assertEqual(bucket(("Ah", "5h"), ("Kh", "9c", "2d"))[:2], (1, 0))  # A하이 약한 키커
+        self.assertEqual(bucket(("Ah", "Qd"), ("Kh", "9c", "2d"))[:2], (1, 1))  # A하이 강한 키커
+        self.assertEqual(backdoor_tier(("Ah", "5h"), ("Kh", "9c", "2d")), 2)  # 넛 백도어 플러시
+        self.assertEqual(backdoor_tier(("8h", "3h"), ("Kh", "Tc", "2d")), 1)  # 넛이 아닌 백도어 플러시
+        self.assertEqual(backdoor_tier(("8d", "3c"), ("Kh", "Ts", "2d")), 0)
+        self.assertEqual(backdoor_tier(("7d", "6c"), ("Kh", "8s", "2d")), 1)  # 6·7·8 백도어 스트레이트
+        self.assertEqual(bucket(("Ah", "5h"), ("Kh", "9c", "2d", "3s"))[3], 0)  # 턴부터는 백도어가 없다
 
 
 class RiverToyTest(unittest.TestCase):
