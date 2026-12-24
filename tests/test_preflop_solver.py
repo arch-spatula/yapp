@@ -47,8 +47,8 @@ class PushFoldTest(unittest.TestCase):
         t = rt.deal(seats, "bb")
         rt.play(t, ["f"] * 7, lambda t, a: PUSH)
         weights = hand_weights()
-        root = build(t, (seats[0], seats[1]), PUSH, ({"f", "a"}, {"f", "c"}), weights)
         priors = ([1.0] * 169, [1.0] * 169)
+        root = build(t, (seats[0], seats[1]), PUSH, ({"f", "a"}, {"f", "c"}), weights, priors)
         solve(root, priors, 150)
         self.assertLess(exploitability(root, priors, weights)[1], 0.01)
         pushes = {h for h, f in zip(rt.GRID_HANDS, root.average(169)[root.actions.index("a")]) if f > 0.5}

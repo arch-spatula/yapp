@@ -4,6 +4,7 @@
 반복해서(CFR+) 균형에 가까운 빈도를 구한다. 핸드는 169개 클래스이고, 카드 제거는 live_combos로 센다.
 플랍을 보는 끝 노드는 에퀴티 × 실현율(range_table의 상수)로 팟을 나눈다. 두 사람 몫의 합이 팟이 되도록
 실현한 에퀴티끼리의 비율로 나눈다(합이 팟이 아니면 영합 게임이 아니어서 CFR이 수렴하지 않는다).
+실현율은 핸드 세기에 따라서도 달라진다: 상대 레인지에 에퀴티가 낮은 핸드는 플랍 뒤에 자주 접어 덜 실현하고, 높은 핸드는 더 실현한다.
 """
 import copy
 from dataclasses import dataclass, field
@@ -13,6 +14,10 @@ from bots.ranges import combos
 from simulations.equity import equity
 from simulations.range_table import (AGGRESSOR_REALIZATION, GRID_HANDS, REALIZATION, Table, live_combos, options,
                                      playability)
+
+# 실현율 배율 = 1 + STRENGTH_SLOPE × (상대 사전 레인지에 대한 에퀴티 − 0.5). 에퀴티 30%면 ×0.5, 70%면 ×1.5(가정).
+# 100BB에서 BTN이 UTG 오픈에 콜 약 8%, BB가 BTN 오픈에 디펜스 약 80%가 되도록 골랐다(1.2면 콜이 17%·97%로 너무 넓다)
+STRENGTH_SLOPE = 2.5
 
 
 @dataclass
@@ -141,7 +146,17 @@ def _apply(t: Table, name: str, choice: dict) -> Table:
     return t
 
 
-def _shares(t: Table, seats: tuple) -> list[list[float]]:
+def strength(opponent: list[float]) -> list[float]:
+    """핸드마다 실현율 배율: 상대 레인지(핸드 → 비중)에 대한 에퀴티가 높을수록 크다."""
+    result = []
+    for h in GRID_HANDS:
+        w = [p * live_combos(v, h) for v, p in zip(GRID_HANDS, opponent)]
+        e = sum(x * equity(h, v) for x, v in zip(w, GRID_HANDS)) / sum(w) if sum(w) else 0.5
+        result.append(1 + STRENGTH_SLOPE * (e - 0.5))
+    return result
+
+
+def _shares(t: Table, seats: tuple, strong: tuple) -> list[list[float]]:
     """0번 핸드 i가 1번 핸드 j를 상대로 가져갈 팟 몫. 올인이면 에퀴티, 플랍을 보면 실현한 에퀴티끼리의 비율."""
     allin = any(t.bets[s.name] >= t.total[s.name] for s in seats)
     if allin:
@@ -152,20 +167,23 @@ def _shares(t: Table, seats: tuple) -> list[list[float]]:
         ip = "IP" if me.index > other.index else "OOP"
         base.append((AGGRESSOR_REALIZATION if me.name == raiser else REALIZATION)[ip])
     rows = []
-    for h in GRID_HANDS:
-        r0 = base[0] * playability(h)
+    for h, k0 in zip(GRID_HANDS, strong[0]):
+        r0 = base[0] * playability(h) * k0
         row = []
-        for v in GRID_HANDS:
-            e, r1 = equity(h, v), base[1] * playability(v)
+        for v, k1 in zip(GRID_HANDS, strong[1]):
+            e, r1 = equity(h, v), base[1] * playability(v) * k1
             row.append(e * r0 / (e * r0 + (1 - e) * r1) if e * r0 + (1 - e) * r1 > 0 else 0.5)
         rows.append(row)
     return rows
 
 
-def build(t: Table, seats: tuple, depth: str, allowed: tuple[set, set], weights: list[list[float]]) -> Node:
+def build(t: Table, seats: tuple, depth: str, allowed: tuple[set, set], weights: list[list[float]],
+          priors: tuple[list[float], list[float]]) -> Node:
     """seats[0]이 지금 행동할 차례인 헤즈업 서브게임 트리. 나머지 자리는 폴드했다고 본다.
-    allowed는 자리마다 고를 수 있는 액션 토큰(f, c, r, a). 이익은 이 판에 낸 칩(앤티 제외)을 뺀 몫이다."""
+    allowed는 자리마다 고를 수 있는 액션 토큰(f, c, r, a). priors는 자리마다 처음 레인지(실현율의 핸드 세기에 쓴다).
+    이익은 이 판에 낸 칩(앤티 제외)을 뺀 몫이다."""
     n = len(GRID_HANDS)
+    strong = (strength(priors[1]), strength(priors[0]))
 
     def grow(t: Table, turn: int) -> Node:
         actor, other = seats[turn], seats[1 - turn]
@@ -177,7 +195,7 @@ def build(t: Table, seats: tuple, depth: str, allowed: tuple[set, set], weights:
                 won = [nxt.pot - nxt.bets[s.name] if s is other else -nxt.bets[s.name] for s in seats]
                 children.append(terminal(weights, [[won[0]] * n] * n, [[won[1]] * n] * n))
             elif o["to"] <= t.to_call:  # 콜: 헤즈업에서 레이즈를 콜하면 프리플랍이 끝난다
-                share = _shares(nxt, seats)
+                share = _shares(nxt, seats, strong)
                 # 스택이 짧은 쪽이 올인 콜하면 큰 쪽의 남는 칩은 돌려받는다: 다투는 팟과 각자 건 몫은 작은 쪽에 맞춘다
                 b0, b1 = nxt.bets[seats[0].name], nxt.bets[seats[1].name]
                 eff = min(b0, b1)
