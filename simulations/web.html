@@ -7,12 +7,13 @@
   :root { --felt: #1f6b45; --rail: #5a3a22; --bg: #14181d; --panel: #1d232b; --text: #e8edf2; --muted: #93a1b0; --accent: #f2c14e; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, "Noto Sans KR", sans-serif; display: grid; grid-template-columns: 1fr 300px; height: 100vh; }
-  main { display: grid; grid-template-rows: auto 1fr auto auto; padding: 16px; gap: 12px; min-width: 0; }
+  /* 한 화면에 다 보이게: 테이블이 남은 높이에 맞춰 줄고, 내 핸드와 버튼은 맨 아래 한 줄 */
+  main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 12px 16px; gap: 10px; min-width: 0; height: 100vh; overflow: hidden; }
   header { display: flex; justify-content: space-between; align-items: baseline; }
   header h1 { font-size: 18px; margin: 0; }
   header .blinds { color: var(--muted); }
   /* 테이블: 스팟 문제(/quiz)·레인지 표(/ranges)와 같은 모양. 딜러가 위 가운데, 나는 아래 가운데, 자리는 시계 방향 */
-  .stage { position: relative; min-height: 420px; }
+  .stage { position: relative; min-height: 0; }
   .felt { position: absolute; inset: 34px 70px; border-radius: 999px; background: radial-gradient(ellipse at center, #2a8a5a, #1f6b45 70%); border: 12px solid #5a3a22; }
   .dealer { position: absolute; left: 50%; top: 0; transform: translateX(-50%); font-size: 12px; color: var(--muted); background: #10151a; border: 1px solid #33404d; border-radius: 8px; padding: 2px 10px; }
   .center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; white-space: nowrap; }
@@ -20,7 +21,8 @@
   .pot { display: inline-block; font-size: 13px; color: #e8f5ec; margin-top: 8px; background: #10151acc; border: 1px solid #33404d; border-radius: 8px; padding: 3px 10px; }
   .pot:empty { display: none; }
   /* 내 핸드: 테이블 밖, 테이블과 버튼 줄 사이 가운데에 박스로 */
-  .hand { justify-self: center; display: flex; gap: 6px; min-height: 46px; background: var(--panel); border: 2px solid var(--accent);
+  .bottom { display: flex; gap: 12px; align-items: stretch; min-height: 0; }
+  .hand { align-self: center; display: flex; gap: 6px; min-height: 46px; background: var(--panel); border: 2px solid var(--accent);
           border-radius: 10px; padding: 8px; }
   .hand .card.out { transform: none; }  /* 박스 안에서는 내리지 않고 흐리게만 해서 위아래 여백을 맞춘다 */
   .hand:empty { visibility: hidden; }
@@ -66,7 +68,8 @@
           background: #f4f1ea; color: #111; font-weight: 700; font-size: 17px; line-height: 1; }
   .card.small { height: 22px; min-width: 22px; padding: 0 3px; font-size: 13px; }
   .card.red { color: #c0392b; }
-  .controls { background: var(--panel); border-radius: 12px; padding: 12px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; align-content: flex-start; min-height: 64px; }
+  /* 높이는 늘 액션 두 줄(레이즈 줄 + 사이즈 버튼 줄) 높이로 고정한다. '다음 판'처럼 한 줄일 때도 줄었다 늘었다 하지 않게 */
+  .controls { flex: 1; min-width: 0; height: 6.5em; overflow-y: auto; background: var(--panel); border-radius: 12px; padding: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; align-content: flex-start; }
   .controls .text { flex-basis: 100%; color: var(--muted); }
   button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer; background: #33404d; color: var(--text); }
   button:disabled { opacity: .4; cursor: default; }
@@ -77,7 +80,7 @@
   button.primary { background: #2f8a55; }
   .raise-box { display: flex; gap: 6px; align-items: center; }
   .raise-box input[type=number] { width: 100px; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid #33404d; background: #10151a; color: var(--text); }
-  .raise-box input[type=range] { width: 180px; }
+  .raise-box input[type=range] { width: 130px; }
   .presets button { padding: 6px 10px; font-size: 13px; }
   aside { background: var(--panel); padding: 16px; overflow-y: auto; border-left: 1px solid #2a333d; }
   aside h2 { font-size: 14px; color: var(--muted); margin: 0 0 8px; }
@@ -109,6 +112,10 @@
   .hint { font-size: 12px; color: var(--muted); margin: 0 0 12px; }
   .hint a { color: #9fd4ff; }
   .done { display: flex; gap: 32px; flex-basis: 100%; flex-wrap: wrap; }
+  /* 대회가 끝난 결과 화면은 한 화면 고정을 풀고 내용 크기대로 펼친다(결과·라벨 표가 길다) */
+  body.finished main { height: auto; overflow: visible; }
+  body.finished .controls { height: auto; overflow: visible; }
+  body.finished .hand { display: none; }
   .done h3, .tuning h3 { margin: 0 0 6px; font-size: 14px; color: var(--muted); }
   .tuning { flex-basis: 100%; margin-top: 16px; }
   .tuning .row { display: flex; gap: 8px; margin-top: 8px; }
@@ -128,8 +135,7 @@
   <header><h1 id="title">연결 중…</h1><span class="blinds" id="blinds"></span></header>
   <div class="stage" id="stage"><div class="felt"></div><div class="dealer">딜러</div>
     <div class="center"><div class="board" id="board"></div><div class="pot" id="pot"></div></div></div>
-  <div class="hand" id="hand" title="내 핸드"></div>
-  <div class="controls" id="controls"></div>
+  <div class="bottom"><div class="hand" id="hand" title="내 핸드"></div><div class="controls" id="controls"></div></div>
 </main>
 <aside><p class="hint"><a href="/ranges" target="_blank">레인지 표 ↗</a></p><div id="editor"></div><p class="hint">좌석을 누르면 관찰한 성향을 라벨로 붙일 수 있습니다.</p><div class="notice" id="notice"></div><h2>이번 판 진행</h2><div class="steps" id="steps"></div></aside>
 <script>
@@ -173,6 +179,7 @@ function render() {
   document.getElementById("title").textContent = view.title || "";
   const done = (view.prompt || {}).kind === "done";
   document.getElementById("stage").hidden = done;
+  document.body.classList.toggle("finished", done);
   document.querySelector("main").style.gridTemplateRows = done ? "auto auto" : "";
   document.querySelector("main").style.alignContent = done ? "start" : "";
   const f = view.field;  // 토너먼트: 남은 인원
@@ -359,7 +366,8 @@ function renderControls() {
       const base = me.bet + p.to_call;  // 콜한 뒤 기준
       const presets = document.createElement("div");
       presets.className = "presets";
-      [["최소", p.min_raise], ["½팟", base + (view.pot + p.to_call) / 2], ["팟", base + view.pot + p.to_call], ["올인", p.max_raise]].forEach(([label, v]) => {
+      const pots = [25, 33, 50, 66, 75, 100, 125, 150].map(pct => [`${pct}%`, base + (view.pot + p.to_call) * pct / 100]);  // 콜한 뒤 팟의 %
+      [["최소", p.min_raise], ...pots, ["올인", p.max_raise]].forEach(([label, v]) => {
         const b = document.createElement("button");
         b.textContent = label; b.disabled = pending;
         b.onclick = () => { num.value = range.value = clamp(v); };
