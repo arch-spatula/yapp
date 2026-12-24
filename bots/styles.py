@@ -1041,9 +1041,10 @@ class StyleBot:
             return
 
         pot_odds = to_call / (state.total_pot_amount + to_call)
-        # 다음 한 장에 맞을 확률은 아웃 × 2%로 근사한다. 플랍에서 콜하면 올인이라 두 장을 다 보면 아웃 × 4%.
+        # 맞을 확률은 남은 카드 장수로 근사한다: 플랍에서는 턴·리버 두 장을 본다고 보고 아웃 × 4%, 턴에서는 아웃 × 2%.
+        # (예전엔 플랍도 한 장만 셌더니 플러시 드로우가 1/3 팟 벳에도 접어 수딧·커넥터의 실현율이 낮게 나왔다)
         all_in = to_call >= state.stacks[player]
-        equity = outs * (4 if street == 1 and all_in else 2) / 100
+        equity = outs * (4 if street == 1 else 2) / 100
         draw_ok = equity >= pot_odds or (s.chase and outs > 0)
         # 체크레이즈는 한 번만 한다. 그 뒤 다시 레이즈를 받으면 아래 '내 베팅이 레이즈를 받았다'를 따른다.
         check_raising = self._check_raise == (id(state), street) and strength >= 1 and player not in bettors

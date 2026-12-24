@@ -96,13 +96,23 @@ class MadeStrengthTest(unittest.TestCase):
 
 
 class StyleBehaviorTest(unittest.TestCase):
-    def test_draw_folds_to_pot_sized_bet(self):
-        # 다음 한 장 18%로는 팟 크기 베팅(필요 승률 약 33%)에 콜하지 않는다.
+    def test_draw_folds_to_big_overbet(self):
+        # 플랍 플러시 드로우(두 장 9아웃 ≈ 36%)로는 팟 2배 베팅(필요 승률 40%)에 콜하지 않는다.
         state = flop_state(["As3s", "8h8c"], "Qs7s2d")
         state.check_or_call()
-        state.complete_bet_or_raise_to(1200)
+        state.complete_bet_or_raise_to(2400)
         StyleBot(TAG, random.Random(0)).act(state)
         self.assertFalse(state.statuses[0])
+
+    def test_flop_draws_call_three_quarter_pot(self):
+        # 플랍에서는 턴·리버 두 장을 본다(아웃 × 4%): 플러시 드로우(65h)·양방향(87d)은 3/4 팟 벳에 접지 않는다
+        for hand, board in (("6h5h", "Kh9h2c"), ("8d7d", "9c6s2h")):
+            for seed in range(30):
+                state = flop_state([hand, "3s4c"], board)
+                state.check_or_call()
+                state.complete_bet_or_raise_to(900)
+                StyleBot(BALANCED_REG, random.Random(seed)).act(state)
+                self.assertTrue(state.statuses[0], (hand, seed))
 
     def test_check_raise_intent_ends_with_hand(self):
         bot = StyleBot(CHECK_RAISER, random.Random(0))
@@ -111,7 +121,7 @@ class StyleBehaviorTest(unittest.TestCase):
         self.assertIsNone(bot._check_raise)
 
     def test_draws_call_with_pot_odds(self):
-        # 하이카드에 플러시 드로우(다음 한 장 9아웃 ≈ 18%). 팟 1,200에 300 베팅이면 콜에 필요한 승률은 약 17%다.
+        # 하이카드에 플러시 드로우(플랍에서는 두 장 9아웃 ≈ 36%). 팟 1,200에 300 베팅이면 콜에 필요한 승률은 약 17%다.
         state = flop_state(["As3s", "8h8c"], "Qs7s2d")
         state.check_or_call()  # 0번 체크
         state.complete_bet_or_raise_to(300)  # 1번 베팅
