@@ -41,6 +41,11 @@ class RiverToyTest(unittest.TestCase):
         self.assertAlmostEqual(bluff, 0.375, delta=0.06)
         self.assertAlmostEqual(call, 0.5, delta=0.08)
         self.assertGreater(solver.average((3, bucket(("7s", "7h"), solver.board), ""), 2)[1], 0.95)
+        # 77은 늘 이기므로 쇼다운 몫이 1이고, 벳이 콜을 받는 만큼 팟보다 더 번다(보너스 > 0)
+        eqr, _, share, value, _ = solver.realization(0, "77", 300, random.Random(2))
+        self.assertEqual(share, 1.0)
+        self.assertGreater(value - share, 0.2)
+        self.assertAlmostEqual(eqr, value, places=6)
 
 
 if __name__ == "__main__":

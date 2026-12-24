@@ -216,9 +216,10 @@ class Solver:
                        for s, a in zip(sigma, acts) if s > 0)
         return visit(self.street0, (self.stack, self.stack), (0.0, 0.0), "", "", 0, 0)
 
-    def realization(self, p: int, hand: str, samples: int, rng: random.Random) -> tuple[float, float]:
-        """p 자리에서 hand를 들었을 때 (실현율, 표준오차): 번 칩 ÷ (쇼다운 팟 몫 × 처음 팟). realization.py와 같은 정의다.
-        레인지 밖의 핸드도 같은 버킷의 전략으로 친다."""
+    def realization(self, p: int, hand: str, samples: int, rng: random.Random) -> tuple[float, float, float, float, float]:
+        """p 자리에서 hand를 들었을 때 (실현율, 표준오차, 쇼다운 몫, 가치, 보너스 표준오차). 가치는 번 칩 ÷ 처음 팟,
+        실현율은 가치 ÷ 쇼다운 몫이다(realization.py와 같은 정의). 레인지 밖의 핸드도 같은 버킷의 전략으로 친다.
+        쇼다운 몫이 작은 핸드는 실현율이 작은 차이에도 크게 흔들리므로, 쓸 때는 보너스(가치 − 쇼다운 몫)를 더하는 쪽이 안정하다."""
         hand_combos = cards_of(hand, set(self.board))
         nets, shares = [], []
         for _ in range(samples):
@@ -227,18 +228,25 @@ class Solver:
             d = self.deal(rng, tuple(fixed))
             nets.append(self.value(d, p) / self.pot)
             shares.append(d.share[p])
-        share = sum(shares) / samples
+        share, value = sum(shares) / samples, sum(nets) / samples
+        bonus = sum((n - s - value + share) ** 2 for n, s in zip(nets, shares)) / samples
         if share < 0.01:
-            return 0.0, 0.0
-        eqr = sum(nets) / samples / share
+            return 0.0, 0.0, share, value, (bonus / samples) ** 0.5
+        eqr = value / share
         spread = sum((n - eqr * s) ** 2 for n, s in zip(nets, shares)) / samples
-        return eqr, spread ** 0.5 / samples ** 0.5 / share
+        return eqr, spread ** 0.5 / samples ** 0.5 / share, share, value, (bonus / samples) ** 0.5
 
 
 # ── 상황 ───────────────────────────────────────────────────────────────
 
 def _range(text: str) -> dict[str, float]:
     return dict.fromkeys(parse(text), 1.0)
+
+
+def bonus(table: dict, context: str, hand: str) -> float:
+    """플랍을 본 뒤 쇼다운 몫보다 더 버는 몫(팟 단위): 가치 − 쇼다운 몫. 스팟의 에퀴티에 더해 쓴다."""
+    _, _, share, value, _ = table[context][hand]
+    return value - share
 
 
 # 이름 → (플랍 팟, 남은 스택, OOP 레인지, IP 레인지, OOP 상황 이름, IP 상황 이름). realization.json과 같은 상황 이름을 쓴다.
