@@ -278,6 +278,12 @@ class RangeViewTest(unittest.TestCase):
         self.assertLess(weight(CO_OPENS + "&lock=CO:REC", "call"), weight(CO_OPENS, "call"))
         self.assertGreater(weight(CO_OPENS + "&lock=CO:REG", "call"), weight(CO_OPENS, "call"))
         self.assertEqual(range_view(CO_OPENS + "&lock=CO:BASELINE")["strategy"], range_view(CO_OPENS)["strategy"])
+        # 필드(crowd)는 읽음을 정하지 않은 모든 자리에 쓰고, 자리마다 정한 읽음이 먼저다. 모르는 값이면 기준(균형)
+        data = range_view(CO_OPENS + "&crowd=REG&lock=CO:REC")
+        self.assertEqual(data["crowd"], "REG")
+        self.assertEqual({s["name"]: s["read"] for s in data["seats"]}, {s["name"]: "REC" if s["name"] == "CO" else "REG" for s in data["seats"]})
+        self.assertEqual(range_view(CO_OPENS + "&crowd=REG")["strategy"], range_view(CO_OPENS + "&" + urlencode([("lock", f"{s['name']}:REG") for s in data["seats"]]))["strategy"])
+        self.assertEqual(range_view("crowd=NOPE")["crowd"], "BASELINE")
 
     def test_reads_change_the_actor_response(self):
         self.assertLess(weight(CO_OPENS + "&lock=CO:NIT", "call"), weight(CO_OPENS, "call"))  # 좁게 여는 상대는 좁게 받는다

@@ -132,7 +132,7 @@
 // hands는 차트에서 고른 핸드들(정확히 기억나지 않으면 여러 개)이고, 고르면 그 차례 자리가 그 핸드를 들고 있다고 본다(holds).
 // 고르지 않은 자리는 모른다고 보고 모델 레인지를 쓴다. board는 보드 다섯 칸('As', 'A?', '??', 빈 칸은 "").
 // sizing은 레이즈 크기 방법(auto·live·mss·custom), custom은 커스텀 값(오픈 BB, 3벳 배수, 4벳 이후 배수)이다.
-let pick = { brand: "", game: "", level: "", entries: "", size: 9, start: 100, ante: "bb", early: 0, buyin: "freezeout", times: "", sizing: "auto", custom: { open: 2, three: 3.5, four: 2.3 },
+let pick = { brand: "", game: "", level: "", entries: "", size: 9, start: 100, ante: "bb", early: 0, buyin: "freezeout", times: "", sizing: "auto", crowd: "BASELINE", custom: { open: 2, three: 3.5, four: 2.3 },
              line: [], post: [], view: "", hands: [], suits: [], holds: {}, board: ["", "", "", "", ""], focus: "", stacks: {}, locks: {}, late: [] };
 // suits는 핸드를 하나 골랐을 때 무늬까지 정한 콤보('AhKh', 여러 개면 그중 하나). 비우면 무늬를 모른다고 본다.
 // post는 프리플랍 뒤 액션(x 체크, b<합계> 벳·레이즈, c 콜, f 폴드, a 올인), view는 차트에 볼 벳 크기(옵션 토큰)다.
@@ -181,7 +181,7 @@ function select(groups, value, change) {
 
 async function load() {
   const q = new URLSearchParams({ brand: pick.brand, game: pick.game, entries: pick.entries, level: pick.level, size: pick.size, start: pick.start, ante: pick.ante, early: pick.early, buyin: pick.buyin,
-                                  times: pick.times, sizing: pick.sizing, c_open: pick.custom.open, c_three: pick.custom.three,
+                                  times: pick.times, sizing: pick.sizing, crowd: pick.crowd, c_open: pick.custom.open, c_three: pick.custom.three,
                                   c_four: pick.custom.four, line: pick.line.join(","), post: pick.post.join(","), view: pick.view, board: pick.board.filter(Boolean).join(","), focus: pick.focus });
   pick.late.forEach(name => q.append("late", name));
   Object.entries(pick.stacks).forEach(([name, bb]) => q.append("stack", `${name}:${bb}`));
@@ -269,6 +269,8 @@ function render() {
                                                          { title: { reentry: "총 참여 횟수", rebuy: "첫 바이인 이후 리바이 횟수" }[b.name] || "" })),
                   ...(data.buyin === "reentry" ? [numberInput(data.times, "48px", v => { pick.times = Math.round(v); load(); }), small("회 참여 (0 = 무제한)")] : []),
                   ...data.times_choices.map(t => button(t.label, t.value === data.times, () => { pick.times = t.value; load(); }))]),
+    // 필드: 읽음을 정하지 않은 자리의 읽음. 자리마다 정한 읽음이 먼저다
+    row("필드", data.groups.map(g => button(g.label, g.name === data.crowd, () => { pick.crowd = g.name; load(); }))),
   );
   renderTable();
   renderEditor();
@@ -532,7 +534,7 @@ function renderTable() {
     el.style.left = `${x}%`; el.style.top = `${y}%`;
     el.append(Object.assign(document.createElement("b"), { textContent: `${s.seat} · ${s.name}` }),
               Object.assign(document.createElement("span"), { className: "stack", title: "뒤에 남은 칩", textContent: `${+s.left.toFixed(1)}BB` + (s.early ? " · 얼리" : "") }));
-    if (s.read !== "BASELINE") el.append(Object.assign(document.createElement("span"), { className: "lock", textContent: s.label, title: s.label }));
+    if (s.read !== data.crowd) el.append(Object.assign(document.createElement("span"), { className: "lock", textContent: s.label, title: s.label }));
     const held = pick.holds[s.name];
     if (held) el.append(Object.assign(document.createElement("span"), { className: "held", textContent: held.length === 1 ? pretty(held[0]) : `${held.length}개 핸드`, title: held.map(pretty).join(", ") }));
     el.onclick = () => { editing = editing === s.name ? null : s.name; render(); };
@@ -596,8 +598,8 @@ function renderEditor() {
   const lock = pick.locks[seat.name];
   const setLock = l => { if (l) pick.locks[seat.name] = l; else delete pick.locks[seat.name]; load(); };
   const styled = lock && data.bases.some(b => b.name === lock.base);
-  items.push(row("읽음", [select([["분류", data.groups], ["성향", data.bases]], lock ? lock.base : "BASELINE",
-    v => setLock(v === "BASELINE" ? null : { base: v, traits: styled && data.bases.some(b => b.name === v) ? lock.traits : [] }))]));
+  items.push(row("읽음", [select([["분류", data.groups], ["성향", data.bases]], lock ? lock.base : data.crowd,
+    v => setLock(v === data.crowd ? null : { base: v, traits: styled && data.bases.some(b => b.name === v) ? lock.traits : [] }))]));
   if (styled) {  // 붙인 습관은 눌러서 떼고, 목록에서 더한다
     const rest = data.traits.filter(t => !lock.traits.includes(t.name));
     items.push(row("습관", [...lock.traits.map(name => button(`${data.traits.find(t => t.name === name).label} ×`, true,

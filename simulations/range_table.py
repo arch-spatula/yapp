@@ -868,7 +868,7 @@ def range_view(query: str) -> dict:
               &stack=CO:40&lock=CO:NIT:ACE_MAGNET,TILTER
     line은 UTG(헤즈업은 버튼)부터 차례로 고른 액션이다: f 폴드, c 체크·콜, r 레이즈(크기는 자동), a 올인.
     early는 얼리칩(일찍 입장하면 더 받는 칩, BB), late는 얼리칩을 못 받은(늦게 들어온) 자리,
-    stack은 현재 스택을 직접 정한 자리, lock은 자리의 읽음이다.
+    stack은 현재 스택을 직접 정한 자리, lock은 자리의 읽음이다. crowd는 읽음을 정하지 않은 자리에 쓸 필드(분류나 BASELINE)다.
     board는 보드 칸('As,K?,??')이고, 프리플랍이 끝나 플랍을 본 자리들의 레인지를 그 보드에서 비교한다.
     focus는 그때 차트에 보일 자리다. sizing은 레이즈 크기 방법(SIZINGS)이고 custom이면 c_open(BB)·c_three·c_four(배수)를 쓴다.
     hold는 그 자리가 들고 있다고 정한 핸드('CO:AKs,AQs')나 무늬까지 정한 콤보('CO:AhKh,AdKd')다.
@@ -923,6 +923,7 @@ def range_view(query: str) -> dict:
         name, _, value = item.partition(":")
         if (bb := number(value, None, 1.0)) is not None:
             stacks[name] = bb
+    crowd = parse_read(params["crowd"]) if params.get("crowd") in [*GROUPS, "BASELINE"] else DEFAULT_READ
     reads = {}
     for item in qs.get("lock", []):
         name, _, rest = item.partition(":")
@@ -933,7 +934,7 @@ def range_view(query: str) -> dict:
     for index in range(size):
         name = position(index, size)
         begin = start + (0 if name in late else early)  # 이 자리의 시작 스택(얼리칩 포함)
-        seats.append(Seat(name, range_key(index, size), index, stacks.get(name, begin), reads.get(name, DEFAULT_READ)))
+        seats.append(Seat(name, range_key(index, size), index, stacks.get(name, begin), reads.get(name, crowd)))
 
     def effective(t: Table, actor: Seat) -> float:
         """판을 시작할 때(앤티 전) 내 스택과 상대 스택 가운데 작은 쪽.
@@ -969,6 +970,7 @@ def range_view(query: str) -> dict:
         "bases": [{"name": s.name, "label": s.label} for s in BASE_STYLES],
         "traits": [{"name": t.name, "label": t.label} for t in TRAITS],
         "groups": [{"name": k, "label": v[0]} for k, v in GROUPS.items()] + [{"name": "BASELINE", "label": "기준(균형)"}],
+        "crowd": crowd.name,
         "size": size, "start": start, "brand": brand, "game": game, "level": level, "brands": brand_list(),
         # ICM: 총 엔트리, 등수별 상금(바인권 매수), 판을 시작할 때 스택으로 본 자리별 상금 기댓값
         "icm": {"entries": entries, "payouts": list(pay), "left": len(seats) + len(field), "weight": weight,
