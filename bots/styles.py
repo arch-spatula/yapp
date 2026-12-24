@@ -15,6 +15,7 @@ from pathlib import Path
 from pokerkit import (AntePosting, BlindOrStraddlePosting, BoardDealing, CheckingOrCalling, CompletionBettingOrRaisingTo,
                       Folding, HoleCardsShowingOrMucking, Label, StandardHighHand, State)
 
+from bots.blind_equity import combos_of
 from bots.ranges import RANGES, chen, hand_class, parse, scale, vs_3bet_key
 from simulations.hand import CHIP_UNIT, CHIPS, chip_unit
 from simulations.human import dead_small_blind
@@ -68,6 +69,12 @@ MISSED_DRAW_BLUFF = 0.4  # 턴까지 드로우로 베팅했는데 리버에서 �
 DRY_TRAP = 0.3  # 헤즈업 마른 플랍(레인보우, 안 이어짐)에서 탑페어로 체크할 확률
 SET_TRAP = 0.4  # 같은 플랍에서 트립스 이상으로 체크(체크레이즈·턴 노림)할 확률
 DRY_BET, WET_BET = 1 / 3, 3 / 4  # 플랍 베팅 크기(팟 대비): 마른 보드와 페어 보드는 작게, 젖은 보드는 크게
+# 레인지·넛 어드밴티지(가정값): 헤즈업 싱글 레이즈 팟의 플랍에서 숙련된 레이저는 ranges.toml의 기준 레인지(레이저 자리의
+# open, 콜한 자리의 vs_open call)로 보드를 읽는다. 레인지 어드밴티지는 탑페어 이상(오버페어 포함) 콤보 비율의 차,
+# 넛 어드밴티지는 투페어 이상 콤보 비율의 차다. 레인지가 RANGE_EDGE 이상 앞서면 C벳 블러프를 늘리고,
+# 콜러가 넛에서 NUT_EDGE 이상 앞서면 블러프를 줄이고 젖은 보드라도 작게 친다(예: UTG 오픈 대 BB 콜의 654).
+RANGE_EDGE, NUT_EDGE = 0.1, 0.02
+RANGE_CBET = 0.5  # 위 두 경우에 C벳 블러프 확률을 (1 ± 이만큼 × savvy)배 한다
 OVERBET, OVERBET_CHANCE = 1.25, 0.3  # 리버에서 트립스 이상이나 블러프로 오버벳할 크기와 확률
 # 숙련된 성향의 MDF 방어(봇끼리 헤즈업에서 플랍 벳에 60%, 레이즈에 82%를 접고 리버 벳에는 19%만 접었다)
 FLOAT = 0.9  # 플랍에서 팟 절반 이하 벳을 받았을 때 A 하이·오버카드 둘·백도어 플러시 드로우로 콜(플로트)할 확률
@@ -218,6 +225,54 @@ def preflop_raiser(state: State) -> int | None:
     return raiser
 
 
+def flop_strength(hole: list[str], board: list[str]) -> int:
+    """보드가 3장일 때 hand_strength와 같은 값을 pokerkit 없이 구한다(flop_edges가 플랍마다 콤보 천여 개를 센다)."""
+    ranks = [c[0] for c in hole + board]
+    counts = sorted(map(ranks.count, set(ranks)), reverse=True)
+    values = sorted(map(RANK_ORDER.index, set(ranks)))
+    flush = len({c[1] for c in hole + board}) == 1
+    straight = len(values) == 5 and (values[4] - values[0] == 4 or values == [0, 1, 2, 3, 12])  # A2345 포함
+    if straight and flush:
+        strength = 8
+    elif counts[0] == 4:
+        strength = 7
+    elif counts[:2] == [3, 2]:
+        strength = 6
+    elif flush or straight:
+        strength = 5 if flush else 4
+    else:
+        strength = {3: 3, 2: 2 if counts[:2] == [2, 2] else 1}.get(counts[0], 0)
+    board_ranks = len({c[0] for c in board})
+    if strength == {1: 3, 2: 1}.get(board_ranks, 0):  # 보드 3장만의 족보(트립스·페어·없음)와 같으면 내 카드가 보탠 게 없다
+        return 0
+    if board_ranks < len(board) and strength in (1, 2):
+        strength -= 1
+    return strength
+
+
+@cache
+def flop_edges(raiser_pos: str, caller_pos: str, board: tuple[str, ...]) -> tuple[float, float]:
+    """레이저 기준 레인지가 콜러 기준 레인지보다 (탑페어 이상, 투페어 이상) 콤보 비율에서 얼마나 앞서는가(RANGE_EDGE 설명)."""
+    opener, me = vs_open_key(raiser_pos, caller_pos).split(".")
+    top = max(RANK_ORDER.index(c[0]) for c in board)
+    shares = []
+    for text in (RANGES["open"][raiser_pos], RANGES["vs_open"][opener][me]["call"]):
+        total = good = nuts = 0
+        for hand in parse(text):
+            for hole in combos_of(hand):
+                if set(hole) & set(board):
+                    continue
+                strength = flop_strength(list(hole), list(board))
+                values = {RANK_ORDER.index(c[0]) for c in hole}
+                top_pair = strength == 1 and (top in values or (len(values) == 1 and min(values) > top))
+                total += 1
+                good += strength >= 2 or top_pair
+                nuts += strength >= 2
+        shares.append((good / total, nuts / total))
+    (raiser_good, raiser_nuts), (caller_good, caller_nuts) = shares
+    return raiser_good - caller_good, raiser_nuts - caller_nuts
+
+
 TILT_LOSS = 0.3  # 한 판에 판 시작 스택의 이만큼을 잃으면 틸트에 빠진다
 TILT_HANDS = 10  # 틸트가 이어지는 판 수
 SCARED_POT = 0.5  # 팟이 남은 스택의 이만큼을 넘으면 겁먹는다
@@ -264,7 +319,7 @@ class Style:
     buy_in: float = 1.0  # 캐시 게임 바이인 비율
     push_bb: int = 12  # 스택이 이 BB 이하면 올인 아니면 폴드
     trap: int = 99  # 이 족보 등급 이상이면 턴까지 체크·콜로 숨긴다
-    check_raise: float = 0  # 페어 이상일 때 체크레이즈를 노리고 체크할 확률
+    check_raise: float = 0  # 페어 이상일 때 체크레이즈를 노리고 체크할 확률(숙련된 성향은 탑페어·오버페어·투페어 이상일 때)
     min_raise: bool = False  # 레이즈와 베팅을 최소 금액으로 한다
     scared: bool = False  # 판이 스택에 비해 커지면 몸을 사린다
     bubble_scale: float = 1.0  # 토너먼트 버블 근처에서 모든 프리플랍 레인지에 곱하는 배율
@@ -371,7 +426,7 @@ HERO_CALLER = trait("HERO_CALLER", "히어로 콜러", 0.05, (TAG, LAG, BALANCED
 SHORT_STACKER = trait("SHORT_STACKER", "숏스태커", 0.05, (TAG, NIT, TIGHT_PASSIVE), buy_in=0.25, push_bb=25)
 # 트립스 이상이면 턴까지 체크·콜로 숨겼다가 리버에서 레이즈한다.
 TRAPPER = trait("TRAPPER", "트래퍼", 0.05, (TIGHT_PASSIVE, NIT, FISH, STATION), trap=3)
-# 페어 이상이면 체크했다가 베팅이 오면 레이즈한다.
+# 페어 이상이면 체크했다가 베팅이 오면 레이즈한다(숙련된 성향은 탑페어·오버페어·투페어 이상일 때만).
 CHECK_RAISER = trait("CHECK_RAISER", "체크레이저", 0.05, (TAG, LAG, MANIAC, BALANCED_REG), check_raise=0.6)
 # 오픈, 레이즈, 베팅을 모두 최소 금액으로 한다.
 MIN_RAISER = trait("MIN_RAISER", "민레이저", 0.05, (FISH, STATION, TIGHT_PASSIVE, TAG, BEGINNER), min_raise=True)
@@ -733,16 +788,16 @@ class StyleBot:
     def _chance(self, probability: float) -> bool:
         return probability > 0 and self.rng.random() < probability
 
-    def _bet(self, state: State, street: int, polar: bool) -> float:
+    def _bet(self, state: State, street: int, polar: bool, small: bool = False) -> float:
         """베팅 크기. 숙련된 성향은 플랍에서 마른 보드·페어 보드는 작게, 젖은 보드는 크게, 리버에서 강한 패나 블러프는 가끔 오버벳한다.
-        페어 플랍은 무늬가 둘이어도 정적이고 레이저에게 유리해서 작게 자주 친다."""
+        페어 플랍은 무늬가 둘이어도 정적이고 레이저에게 유리해서 작게 자주 친다. small이면(콜러의 넛 어드밴티지) 플랍에서 작게 친다."""
         s = self.playing
         pot = state.total_pot_amount
         if s.savvy:
             if street == 1:
                 board = [repr(c) for c in state.get_board_cards(0)]
                 paired = len({c[0] for c in board}) < len(board)
-                return pot * (DRY_BET if dry_flop(board) or paired else WET_BET)
+                return pot * (DRY_BET if dry_flop(board) or paired or small else WET_BET)
             if street == 3 and polar and self._chance(OVERBET_CHANCE * s.savvy):
                 return pot * OVERBET
         return pot * s.bet_size
@@ -997,6 +1052,15 @@ class StyleBot:
         # 헤즈업이면 관찰한 상대의 태그로 노린다: 과폴드에게는 블러프를 늘리고, 콜링 스테이션에게는 블러프를 접고 얇게 밸류 벳한다.
         # 체크레이즈 많은 상대에게는 블러프를 줄인다(체크 레인지에 강한 패가 있다)
         rival = next((i for i, status in enumerate(state.statuses) if status and i != player), None)
+        caller_nuts = False  # 콜러가 넛 어드밴티지를 가졌다(RANGE_EDGE 설명)
+        if (s.savvy and street == 1 and raiser == player and opponents == 1 and state.checking_or_calling_amount == 0
+                and _preflop_actions(state)[:2] == (1, 0) and seat_position(state, player) in RANGES["open"]):
+            range_edge, nut_edge = flop_edges(seat_position(state, player), seat_position(state, rival), tuple(cards))
+            if range_edge >= RANGE_EDGE:
+                bluff = min(1, bluff * (1 + RANGE_CBET * s.savvy))
+            caller_nuts = nut_edge <= -NUT_EDGE
+            if caller_nuts:
+                bluff *= 1 - RANGE_CBET * s.savvy
         marks = self.tags(self._names[rival]) if s.savvy and opponents == 1 and self._names else set()
         if TAG_OVERFOLD in marks:
             bluff = max(bluff, OVERFOLD_BLUFF * s.savvy)
@@ -1028,14 +1092,15 @@ class StyleBot:
                 state.check_or_call()  # 공격자에게 체크한다(동크 벳은 약한 플레이어의 습관). 강한 패는 벳이 오면 체크레이즈한다
             elif weak_pair:
                 state.check_or_call()
-            elif strength >= 1 and self._chance(s.check_raise):
+            # 숙련된 성향은 약한 페어로 체크레이즈를 노리지 않는다(탑페어·오버페어·투페어 이상)
+            elif ((top_pair or overpair or strength >= 2) if s.savvy else strength >= 1) and self._chance(s.check_raise):
                 self._check_raise = (id(state), street)
                 state.check_or_call()
             elif strength >= s.bet_strength or (strength == s.bet_strength - 1 >= 1 and self._chance(s.thin_value)):
-                self._raise_to(state, self._bet(state, street, strength >= 3))
+                self._raise_to(state, self._bet(state, street, strength >= 3, caller_nuts))
             elif (self.rng.random() < bluff or (outs >= 8 and self._chance(semi_bluff))
                   or (not no_bluff and self._savvy_bluff(street, strength, outs, semi_bluff, opponents, cards))):
-                self._raise_to(state, self._bluff_bet(state, self._bet(state, street, True)))
+                self._raise_to(state, self._bluff_bet(state, self._bet(state, street, True, caller_nuts)))
             else:
                 state.check_or_call()
             return

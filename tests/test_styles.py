@@ -40,6 +40,33 @@ def flop_state(holes, board, stacks=None):
     return state
 
 
+def limped_flop(holes, board):
+    """헤즈업 100/200에서 버튼(1번)이 림프하고 BB(0번)가 체크한 뒤 board가 깔린 상태. 플랍에서 0번이 먼저 행동한다."""
+    game = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)
+    state = game([20000, 20000], 2)
+    for hole in holes:
+        state.deal_hole(hole)
+    state.check_or_call()
+    state.check_or_call()
+    state.deal_board(board)
+    return state
+
+
+def utg_vs_bb_flop(hand, board):
+    """9인 100/200에서 UTG(2번)가 hand로 500 오픈하고 BB(1번)만 콜한 뒤 board가 깔리고 BB가 체크한 상태."""
+    game = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)
+    state = game([20000] * 9, 9)
+    for hole in ["3s3d", "8s8d", hand, "9s9d", "TsTd", "JsJd", "QsQd", "4s4d", "5s5d"]:
+        state.deal_hole(hole)
+    state.complete_bet_or_raise_to(500)
+    while state.actor_index != 1:
+        state.fold()
+    state.check_or_call()
+    state.deal_board(board)
+    state.check_or_call()
+    return state
+
+
 class DrawOutsTest(unittest.TestCase):
     def test_draws(self):
         cases = {
@@ -383,6 +410,59 @@ class SavvyPostflopTest(unittest.TestCase):
                     break
         self.assertAlmostEqual(sizes["Kc7s2h"], pots["Kc7s2h"] / 3, delta=100)
         self.assertAlmostEqual(sizes["KhTh9c"], pots["KhTh9c"] * 3 / 4, delta=100)
+
+    def test_savvy_check_raise_needs_top_pair(self):
+        # 림프 팟 헤즈업 플랍에서 BB(0번)가 먼저 행동한다. 숙련된 체크레이저는 언더페어(55)로는 체크레이즈를 노리지 않고
+        # 탑페어(KQ)로는 노린다
+        def plans(hand):
+            planned = 0
+            for seed in range(40):
+                bot = StyleBot(CHECK_RAISER, random.Random(seed))
+                bot.act(limped_flop([hand, "3s4c"], "KhTc8d"))
+                planned += bot._check_raise is not None
+            return planned
+        self.assertEqual(plans("5c5d"), 0)
+        self.assertGreater(plans("KdQs"), 0)
+
+    def test_board_edges(self):
+        # UTG 오픈 대 BB 콜: 654에서 UTG는 오버페어로 레인지가 앞서지만 넛(투페어·셋·스트레이트)은 BB가 많다.
+        # K72에서는 UTG가 레인지로 앞서고 넛도 밀리지 않는다. 헤즈업 버튼 대 BB의 KT9는 비슷하다
+        rng, nut = styles.flop_edges("UTG+2", "BB", ("6h", "5h", "4c"))
+        self.assertGreaterEqual(rng, styles.RANGE_EDGE)
+        self.assertLessEqual(nut, -styles.NUT_EDGE)
+        rng, nut = styles.flop_edges("UTG+2", "BB", ("Kc", "7s", "2h"))
+        self.assertGreaterEqual(rng, styles.RANGE_EDGE)
+        self.assertGreater(nut, -styles.NUT_EDGE)
+        rng, nut = styles.flop_edges("BTN/SB", "BB", ("Kh", "Th", "9c"))
+        self.assertLess(abs(rng), styles.RANGE_EDGE)
+        self.assertGreater(nut, -styles.NUT_EDGE)
+
+    def test_flop_strength_matches_hand_strength(self):
+        # flop_edges가 쓰는 빠른 계산은 hand_strength와 같다(페어·트립스 보드, 플러시·스트레이트·휠 보드 포함)
+        from bots.blind_equity import DECK
+        for board in (["6h", "5h", "4c"], ["Qs", "Qd", "5h"], ["7c", "7d", "7h"], ["As", "Ts", "6s"], ["Ad", "2c", "3h"]):
+            for i, a in enumerate(DECK):
+                for b in DECK[i + 1:]:
+                    if a not in board and b not in board:
+                        self.assertEqual(styles.flop_strength([a, b], board), styles.hand_strength([a, b], board),
+                                         (a, b, board))
+
+    def test_small_cbet_when_caller_has_nut_advantage(self):
+        # UTG가 BB의 체크를 받고 AA로 C벳: 654 투톤은 젖은 보드지만 넛은 BB가 많아 1/3 팟으로 작게 친다
+        for seed in range(30):
+            state = utg_vs_bb_flop("AcAd", "6h5h4c")
+            pot = state.total_pot_amount
+            kind, amount = decide(TAG, state, seed)
+            if kind == "CompletionBettingOrRaisingTo":
+                break
+        self.assertAlmostEqual(amount, pot / 3, delta=100)
+
+    def test_bluff_cbet_follows_board_edges(self):
+        # UTG가 에어(QJ)로 C벳 블러프: 레인지가 앞서고 넛도 밀리지 않는 K72에서는 자주, BB의 넛이 많은 654에서는 덜 친다
+        def bets(board):
+            return sum(decide(TAG, utg_vs_bb_flop("QcJh", board), seed)[0] == "CompletionBettingOrRaisingTo"
+                       for seed in range(200))
+        self.assertGreater(bets("Kc7s2h"), bets("6h5h4c") + 25)
 
     def test_checks_weak_pair_on_later_streets(self):
         # 레이저(버튼)가 플랍 A53에 C벳·콜을 받은 뒤 턴: 22(언더페어)는 A가 페어가 된 턴에도, 블랭크 턴에도 체크한다.
