@@ -25,6 +25,9 @@
   .seat b { display: block; font-size: 12.5px; white-space: nowrap; }
   .seat .stack { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .seat .held { display: block; color: #111; background: var(--accent); border-radius: 5px; padding: 0 3px; font-weight: 700; white-space: nowrap; }
+  .seat .tag { display: block; font-size: 11px; white-space: nowrap; color: #111; border-radius: 5px; padding: 0 3px; background: #93a1b0; }
+  .seat .tag.REC { background: #7fd3a0; }
+  .seat .tag.REG { background: #f0a58a; }
   .seat.folded { opacity: .4; }
   .seat.actor { border-color: var(--accent); box-shadow: 0 0 10px #f2c14e88; }
   .chip { position: absolute; transform: translate(-50%, -50%); font-size: 12px; font-weight: 700; color: #111; background: #f5f0e1; border-radius: 9px; padding: 0 7px; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -106,6 +109,7 @@
     <h1>스팟 문제</h1>
     <span class="muted" id="score"></span>
     <label class="muted"><input type="checkbox" id="short"> 푸시폴드만 (10BB 이하)</label>
+    <a href="/quiz/tag">태깅 문제</a>
     <a href="/ranges">레인지 표</a>
   </header>
   <div class="panel main">
@@ -230,6 +234,10 @@ function renderRecap() {
 }
 
 function chosen() { return spot.choices.find(c => c.token === choice); }
+function chosenFreq() {  // 고른 액션을 채점하는 빈도: 벳·레이즈는 고른 크기로 걸 때의 빈도(있으면)
+  const a = spot.answer, c = chosen();
+  return (c.key === "aggr" && (a.size_freq || {})[c.token]) || a.freq;
+}
 
 function renderEnd() {
   // 핸드 요약: 결정마다 고른 액션·채점·모델이 가장 많이 고르는 액션
@@ -266,6 +274,7 @@ function renderTable() {
     const act = acts[x.name], kind = act ? (act.h.token === "f" ? "fold" : "rab".includes(act.h.token[0]) ? "raise" : "call") : "";
     place(el("div", { className: "seat" + (x.name === s.hero ? " actor" : "") + (x.folded ? " folded" : "") },
       el("b", {}, x.name), el("span", { className: "stack", title: "뒤에 남은 칩" }, `${+(x.left ?? x.stack).toFixed(1)}BB`),
+      ...(x.name !== s.hero && x.label ? [el("span", { className: `tag ${x.read}`, title: "이 자리의 태그(모델이 이 성향으로 계산한다)" }, x.label)] : []),
       ...(act ? [el("span", { className: `act ${kind}` + (act.fresh ? " new" : "") }, sized(act.h.label))] : []),
       ...(x.name === s.hero ? [el("span", { className: "held" }, "나")] : [])), at(1));
     if (x.bet) place(el("span", { className: "chip" + (x.allin ? " allin" : "") }, (x.allin ? "올인 " : "") + +x.bet.toFixed(1)), at(0.55));
@@ -326,7 +335,9 @@ function renderAsk() {
 }
 
 function submit() {
-  const a = spot.answer, c = chosen(), f = a.freq[c.key] || 0, top = a.freq[a.best];
+  // 벳·레이즈를 추천과 다른 크기로 골랐으면 그 크기로 걸 때의 빈도로 채점한다(크기는 아래에서 따로 본다)
+  const a = spot.answer, c = chosen(), fr = chosenFreq();
+  const f = fr[c.key] || 0, top = Math.max(...Object.values(fr));
   const action = f === top ? "good" : f >= 0.05 ? "ok" : "bad";
   const statements = spot.statements.map((x, i) => picked.has(i) === x.truth);
   // 크기: 벳·레이즈를 골랐으면 추천 크기와 같은지(true), 레인지 평균 EV 차이가 작은 크기인지("close"), 아닌지(false).
@@ -350,7 +361,7 @@ function renderResult() {
   const box = document.getElementById("result");
   box.hidden = false;
   box.replaceChildren(
-    el("p", {}, el("b", { className: graded.action }, GRADE[graded.action]), ` — 고른 액션: ${sized(c.label)} (빈도 ${pct(a.freq[c.key] || 0)}) · 정답: ${word[a.best]} (빈도 ${pct(a.freq[a.best])})`),
+    el("p", {}, el("b", { className: graded.action }, GRADE[graded.action]), ` — 고른 액션: ${sized(c.label)} (${c.key === "aggr" && chosenFreq() !== a.freq ? "이 크기로 걸 때 " : ""}빈도 ${pct(chosenFreq()[c.key] || 0)}) · 정답: ${word[a.best]} (빈도 ${pct(a.freq[a.best])})`),
     el("p", {}, `모델 빈도: ${freqs}`),
     ...(sizeText ? [el("p", { className: graded.size === true ? "good" : "ok" }, sizeText)] : []),
     el("p", {}, stackText()),
@@ -359,10 +370,18 @@ function renderResult() {
     ...(a.size ? [el("p", {}, `추천 크기: ${sized(a.size)}`)] : []),
     ...(a.shape ? [el("p", {}, `레인지 모양: ${a.shape}` + (a.raise_pct != null ? ` (공격 ${a.raise_pct}% · 수동 ${a.call_pct}%)` : ""))] : []),
     ...(a.category ? [el("p", {}, `내 핸드: ${a.category} · 보드: ${a.texture.join(", ")}`)] : []),
+    ...(a.advantage ? [el("p", {}, advantageText(a.advantage))] : []),
     ...(a.ev ? [el("p", {}, Array.isArray(a.ev) ? `EV: 공격 ${a.ev[0] ?? "-"} · 수동 ${a.ev[1]}BB` : `레이즈 EV ${a.ev}BB`)] : []),
     ...(a.notes.length ? [el("p", { className: "muted" }, a.notes.join(" · "))] : []),
     ...chart(),
     el("p", { className: "muted" }, "모델(가정이 들어간 계산) 기준입니다. 솔버 결과가 아닙니다."));
+}
+
+function advantageText(adv) {
+  // 레인지끼리 본 자리별 에퀴티·넛츠급(투페어 이상) 비율과, 가장 센 상대와 비교한 어드밴티지
+  const who = { me: "나", opp: "상대" };
+  const seats = adv.players.map(p => `${p.name}${p.name === spot.hero ? "(나)" : ""} ${p.equity}% · 넛 ${p.nuts}%`).join(" / ");
+  return `레인지 에퀴티·넛츠급(투페어 이상): ${seats} — 레인지 어드밴티지: ${who[adv.range] || "없음"} · 넛 어드밴티지: ${who[adv.nut] || "없음"}`;
 }
 
 function tournamentText() {

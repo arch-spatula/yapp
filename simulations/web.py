@@ -25,13 +25,14 @@ from bots.styles import LABELS, MAJOR_LABELS
 from simulations.cash import run_cash
 from simulations.hand import chip_unit, record_path
 from simulations.human import HumanPlayer, blinds_text, dead_small_blind, position
-from simulations import quiz, reviews
+from simulations import quiz, reviews, tagging
 from simulations.range_table import range_view
 from simulations.tournament import load_structure, make_bots, run_tournament
 
 PAGE = Path(__file__).with_name("web.html")
 RANGES_PAGE = Path(__file__).with_name("ranges.html")
 QUIZ_PAGE = Path(__file__).with_name("quiz.html")
+TAG_PAGE = Path(__file__).with_name("tag.html")
 
 
 class Hub:
@@ -308,6 +309,10 @@ def serve(hub: Hub, port: int) -> ThreadingHTTPServer:
             elif url.path == "/quiz/spot.json":  # 무작위 스팟 문제 하나(정답 포함, 페이지가 답한 뒤에 보인다)
                 # ?short=1: 푸시폴드 문제만. 나머지는 내 기록의 누수 스팟을 실수 수에 비례해 더 자주 낸다
                 self._json(quiz.make_spot(short="short" in parse_qs(url.query), leaks=quiz.leak_weights()))
+            elif url.path == "/quiz/tag":
+                self._send(TAG_PAGE.read_bytes(), "text/html; charset=utf-8")
+            elif url.path == "/quiz/tag.json":  # 태깅 문제 하나(성향 봇들이 친 판들과 맞힐 자리의 성향)
+                self._json(tagging.make_tag_quiz())
             elif url.path == "/reviews.json":  # 저장한 핸드 리뷰 목록
                 self._json(reviews.listing())
             elif url.path == "/review.json":  # 리뷰 하나(없으면 null)

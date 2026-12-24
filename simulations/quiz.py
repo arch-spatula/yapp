@@ -25,6 +25,7 @@ from analysis.leaks import DRILLS, drill_weights, load
 from bots.ranges import ORDER, combos
 from simulations.board import CATEGORIES, DECK, category, combo_class, combos_of, texture
 from simulations.icm import payouts as game_payouts
+from simulations.postflop import NO_LEAN
 from simulations.range_table import BRANDS, range_view
 
 QUIZ = Path("records") / "quiz"
@@ -49,7 +50,8 @@ MTT_ENTRIES = (40, 90)
 MTT_PAID = 0.15  # 일반 MTT: 상위 15%에게 지급
 MIN_CASH = 1.5  # 일반 MTT 최소 상금(바이인 배수). 나머지 상금은 1/등수 비율로 나눈다
 POSTFLOP_SHARE = 0.5  # 포스트플랍 문제의 비율
-STOP = {False: 0.2, True: 0.5}  # 결정마다 여기서 문제를 낼 확률(프리플랍, 포스트플랍). 프리플랍은 낮춰 UTG만 나오지 않게 한다
+STOP = {False: 0.5, True: 0.5}  # 내 결정마다 여기서 문제를 낼 확률(프리플랍, 포스트플랍). 아니면 모델 빈도로 진행한다
+TAGS = {"UNKNOWN": 0.4, "REC": 0.3, "REG": 0.3}  # 상대 자리마다 붙이는 태그(range_table의 읽음 그룹)와 비율. 나는 기준(균형)
 FOLLOW_TRIES = 6  # 이어 풀기: 내 액션에 모두 폴드해 프리플랍에서 끝나면 상대 응답을 이만큼 다시 굴려 누군가 따라오게 한다(연습용)
 FOLD_WEIGHT = 0.15  # 내 핸드를 뽑을 때 늘 폴드하는 핸드의 가중치(플레이하는 핸드는 1)
 SIZE_CLOSE = 0.1  # 레인지 평균 EV가 추천 크기와 이 비율 안이면 '괜찮은 크기'(모델이 정밀하지 않아 한 크기만 정답으로 보지 않는다)
@@ -57,6 +59,8 @@ MIXED = 0.05  # 이 빈도 이상이면 허용
 SET_MINE = 0.05  # 셋 마이닝: 콜 금액이 유효 스택의 이 비율 미만일 때만 보기로 낸다(셋이 맞으면 크게 받을 스택이 남아 있을 때)
 RANGE_BET = 75  # 레인지의 이 %(콤보) 이상이 벳하면 레인지 벳
 LEAK_SHARE = tuning.QUIZ_SHARE  # 누수 연습: 이 비율의 문제는 내 누수 스팟에서, 누수별 실수 수에 비례해 고른다(나머지는 무작위)
+# 누수 연습에서 내 자리: 그 스팟이 가장 자주 생기는 자리(없으면 무작위). 3벳을 받는 오프너는 어느 자리든 된다
+DRILL_HERO = {"sb_open": "SB", "facing_bet": "BB", "lead": "BB", "river_bluff": "BTN"}
 DRILL_TRIES = 4  # 턴·리버 누수 연습은 판이 끝나지 않게 폴드를 이 배수만큼 더 다시 굴린다(포스트플랍 계산이 느려 다시 진행하는 것보다 싸다)
 LEAK_GAMES = tuning.GAMES  # 반영한 값이 없을 때 최근 이만큼의 게임 기록으로 센다
 RECORDS = Path("records")
@@ -65,8 +69,9 @@ TEXTURES = ["레인보우", "투톤 (플러시 드로우)", "모노톤", "페어
 
 
 def query(base: dict, line: list, board: list, post: list, hold: tuple | None = None) -> str:
-    items = [(k, v) for k, v in base.items() if k not in ("stacks", "info")]
+    items = [(k, v) for k, v in base.items() if k not in ("stacks", "info", "hero", "reads")]
     items += [("stack", f"{n}:{v}") for n, v in base.get("stacks", {}).items()]
+    items += [("lock", f"{n}:{r}") for n, r in base.get("reads", {}).items()]
     items.append(("line", ",".join(line)))
     if board:
         items.append(("board", ",".join(board)))
@@ -142,8 +147,9 @@ def players_left(rng: random.Random, phase: str, entries: int, paid: int) -> int
     }[phase]
 
 
-def make_base(rng: random.Random, short: bool = False) -> dict:
+def make_base(rng: random.Random, short: bool = False, hero: str | None = None) -> dict:
     """토너먼트 구간·상금 구조를 정하고, 남은 인원에 맞춰 이 테이블과 다른 테이블의 스택을 흩뿌린다.
+    내 자리(hero, 없으면 무작위)를 정하고 다른 자리마다 태그(TAGS)를 붙인다. 문제는 내 자리 차례에서만 낸다.
 
     short면 이 테이블의 모든 스택을 SHORT_STACKS 안에 둬 푸시폴드 구간 문제만 나오게 한다.
     """
@@ -160,6 +166,8 @@ def make_base(rng: random.Random, short: bool = False) -> dict:
     base = {"size": min(rng.choice(SIZES), left), "start": avg, "payouts": ",".join(map(str, pay)), "icm_w": weight}
     names = [s["name"] for s in range_view(query(base, [], [], []))["seats"]]
     base["stacks"] = {n: stack() for n in names}
+    base["hero"] = hero if hero in names else rng.choice(names)
+    base["reads"] = {n: rng.choices(list(TAGS), list(TAGS.values()))[0] for n in names if n != base["hero"]}
     others = [stack() for _ in range(left - len(names))]
     if others:
         base["field"] = ",".join(map(str, others))
@@ -243,20 +251,24 @@ def walk(rng: random.Random, postflop: bool, base: dict, want: str | None = None
                 return None  # 공격자가 먼저 행동하면 리드 스팟이 거의 안 나온다(포스트플랍 계산이 느려 일찍 다시 굴린다). 맞는지는 drill_spot이 본다
             board += [deck.pop() for _ in range(3 if not board else 1)]  # 다음 스트리트 카드
             continue
-        if postflop == bool(data.get("street")) and (drill_spot(want, data) if want else rng.random() < STOP[postflop]):
+        mine = data["actor"] == base["hero"]
+        if mine and postflop == bool(data.get("street")) and (drill_spot(want, data) if want else rng.random() < STOP[postflop]):
             spot = hero_spot(rng, base, line, board, post, data)
             hole = (spot["combo"][:2], spot["combo"][2:])
             # 이어 풀기 상태: 남은 덱(보드에 내 카드가 안 나오게 뺀다)과 지금까지의 줄
             return dict(spot, state={"base": base, "deck": [c for c in deck if c not in hole], "line": line, "board": board,
                                      "post": post, "hero": spot["hero"], "combo": spot["combo"]})
         token = act(rng, data, draw(rng, own_range(data)))
-        ends = sum(not x["folded"] for x in data["seats"]) == 2  # 이 폴드로 판이 끝난다
+        ends = mine or sum(not x["folded"] for x in data["seats"]) == 2  # 이 폴드로 판이 끝난다(내가 접어도 문제를 낼 수 없다)
         tries = FOLLOW_TRIES * (DRILL_TRIES if want in ("lead", "river_bluff") else 1)
-        for _ in range(tries if postflop and (not data.get("street") or want in ("lead", "river_bluff")) and ends else 0):
+        reroll = postflop and (not data.get("street") or want in ("lead", "river_bluff")) and ends or want == "vs_3bet" and mine
+        for _ in range(tries if reroll else 0):  # 3벳을 받는 연습은 내가 오픈해야 한다
             # 포스트플랍 문제를 만들 때는 프리플랍(턴·리버 누수 연습이면 플랍·턴도)에서 판이 끝나지 않게 다시 굴린다(핸드 이어 풀기와 같은 연습용 보정)
             if token != "f":
                 break
             token = act(rng, data, draw(rng, own_range(data)))
+        if mine and token == "f":
+            return None
         (post if data.get("street") else line).append(token)
     return None
 
@@ -283,7 +295,7 @@ def view_of(data: dict) -> dict:
     return {
         "size": len(data["seats"]), "start": data["start"], "pot": data["pot"], "street": data.get("street") or "프리플랍",
         "effective": data.get("effective"), "depth_label": data.get("depth_label"), "spot": data.get("spot") or data.get("end", ""),  # 핸드가 끝난 노드엔 spot 대신 end(끝난 사유)
-        "seats": [{k: s[k] for k in ("name", "seat", "stack", "left", "bet", "folded", "allin", "button")} for s in data["seats"]],
+        "seats": [{k: s[k] for k in ("name", "seat", "stack", "left", "bet", "folded", "allin", "button", "read", "label")} for s in data["seats"]],
         # 액션 트리(레인지 표처럼 칩으로 그린다): 자리·표시·토큰(폴드·레이즈 색), 포스트플랍은 스트리트도
         "history": [{k: h[k] for k in ("seat", "label", "token")} for h in data["history"]],
         "post_history": [{k: h[k] for k in ("seat", "label", "token", "street")} for h in data.get("post_history", [])],
@@ -298,9 +310,13 @@ def answer_of(rng: random.Random, data: dict, cls: str, combo: str, board: list,
     """정답 빈도·추천 크기·설명 보기·해설. open_data는 내 핸드를 정하기 전의 같은 스팟(레인지 표에 쓴다)."""
     tokens = {o["token"] for o in data["options"]}
     f = data["strategy"].get(cls, {"raise": 0.0, "call": 0.0, "bluff": False})
-    freq = {"aggr": f["raise"], "passive": f["call"], "fold": max(0.0, 1 - f["raise"] - f["call"])}
-    if "f" not in tokens:  # 체크할 수 있으면 폴드는 없다
-        freq["passive"] += freq.pop("fold")
+
+    def freq_of(raise_, call):
+        out = {"aggr": raise_, "passive": call, "fold": max(0.0, 1 - raise_ - call)}
+        if "f" not in tokens:  # 체크할 수 있으면 폴드는 없다
+            out["passive"] += out.pop("fold")
+        return {k: round(v, 2) for k, v in out.items()}
+    freq = freq_of(f["raise"], f["call"])
     choices = [{"token": o["token"], "key": kind_of(o["token"]), "label": o["label"]} for o in data["options"]]
     best = max(freq, key=freq.get)
     # 레인지 모양·벳 비율은 레인지 전체(open_data) 기준이다. data는 내 핸드 하나만 넣고 계산한 것이라 모양이 없다
@@ -320,7 +336,9 @@ def answer_of(rng: random.Random, data: dict, cls: str, combo: str, board: list,
     return {
         "choices": choices,
         "statements": [{"group": g, "text": t, "truth": ok} for g, t, ok in shown],
-        "answer": {"freq": {k: round(v, 2) for k, v in freq.items()}, "best": best, "size": recommended,
+        "answer": {"freq": freq, "best": best, "size": recommended,
+                   # 크기마다 내 핸드의 빈도(포스트플랍): 추천과 다른 크기로 벳·레이즈하면 그 크기의 빈도로 채점한다
+                   "size_freq": {t: freq_of(*st[cls]) for t, st in data.get("size_strategy", {}).items() if cls in st},
                    "size_token": size_token, "size_close": close, "size_ev": {z["token"]: z["ev"] for z in sizes},  # 사이즈별 레인지 평균 EV(포스트플랍)
                    "effective": data.get("effective"),
                    "shape": open_data.get("shape", ""), "raise_pct": open_data.get("raise_pct"), "call_pct": open_data.get("call_pct"),
@@ -331,6 +349,7 @@ def answer_of(rng: random.Random, data: dict, cls: str, combo: str, board: list,
                              for h, w in own_range(open_data).items() if w > 0.001
                              for st in [open_data["strategy"].get(h, {"raise": 0.0, "call": 0.0})]},  # 전략에 없으면 폴드
                    "texture": texture(board) if board else [],
+                   "advantage": open_data.get("advantage") if board else None,
                    "category": CATEGORIES[category([combo[:2], combo[2:]], board)] if board else None},
     }
 
@@ -404,6 +423,28 @@ def statements(data: dict, cls: str, combo: str, board: list, best: str, f: dict
                 (why, "프리 카드를 보는 체크(드로우)", passive and cat == "draw" and not river),
                 (why, "슬로우플레이: 강한 핸드로 체크", passive and cat == "strong"),
             ]
+        adv = data.get("advantage")
+        if adv:  # 레인지·넛 어드밴티지(가장 센 상대와 비교, 둘 다 아니면 모든 보기가 거짓)
+            result += [(info, f"{name} 어드밴티지가 {who}에게 있음", adv[key] == side)
+                       for key, name in (("range", "레인지"), ("nut", "넛")) for side, who in (("me", "나"), ("opp", "상대"))]
+        # 상대 성향에 맞춘 이유(상대 = 마지막 공격자, 없으면 남은 상대 가운데 첫 자리). 기준(균형) 상대면 내지 않는다
+        leans = data.get("leans", {})
+        opp = next((n for n in [last_aggressor(data)] if n in leans and n != data["actor"]), None) \
+            or next((n for n in leans if n != data["actor"]), None)
+        if opp and tuple(leans[opp]) != NO_LEAN:
+            factor, sticky, _ = leans[opp]
+            bluffing = attack and bool(f.get("bluff"))
+            result += [
+                (bet, "상대가 잘 접는 성향이라 블러프", bluffing and sticky < 0),
+                (bet, "상대가 약한 패로 따라오는 성향이라 얇은 밸류", attack and not f.get("bluff") and sticky > 0 and one_pair),
+                (info, "상대가 블러프를 적게 하는 성향(밸류 위주)", factor < 1),
+                (info, "상대가 블러프를 많이 섞는 성향", factor > 1),
+            ]
+            if facing:
+                result += [
+                    (why, "상대가 블러프를 많이 섞어서 블러프 캐치", passive and one_pair and factor > 1),
+                    (out, "상대 벳이 밸류 위주라 폴드", fold and factor < 1),
+                ]
         tex = set(texture(board))
         options = [(info, f"보드: {t}", t in tex) for t in TEXTURES]
         result += [o for o in options if o[2]][:2] + [o for o in options if not o[2]][:3]
@@ -454,7 +495,7 @@ def make_spot(seed: int | None = None, short: bool = False, leaks: dict[str, flo
         drill_post = want in ("facing_bet", "lead", "river_bluff")
         for i in range(30):
             if i % 10 == 0:
-                base = make_base(rng)
+                base = make_base(rng, hero=DRILL_HERO.get(want))
             spot = walk(rng, drill_post, base, want)
             if spot:
                 return dict(spot, leak=DRILLS[want])

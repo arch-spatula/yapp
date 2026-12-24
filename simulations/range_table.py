@@ -29,11 +29,11 @@ from bots.ranges import GRID, ORDER, RANGES, RANKS, chen, combos, parse, scale, 
 from bots.styles import (BALANCED_REG, BASE_STYLES, DEPTHS, FISH, GLASS_CANNON, LAG, MANIAC, NIT, OPENER_GROUP, PUSH,
                          SEATS_FROM_BUTTON, SQUEEZE_PER_CALLER, STATION, TAG, TIGHT_PASSIVE, TRAITS, WHALE, Style,
                          combine, depth_label, stack_depth, style_range, vs_open_key)
-from simulations.board import CATEGORIES, analyze, combo_class, is_combo, parse_board, texture
+from simulations.board import CATEGORIES, advantage, analyze, combo_class, is_combo, parse_board, texture
 from simulations.equity import equity
 from simulations.human import position
 from simulations.icm import icm, payouts as game_payouts
-from simulations.postflop import STREETS, Post, node as post_node, options as post_options, replay, sizes_of
+from simulations.postflop import NO_LEAN, STREETS, Post, frozen, lean, node as post_node, options as post_options, replay, sizes_of
 
 TABLE_SIZES = list(range(2, 12))
 START_STACKS = [10, 15, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200]  # 경기 시작 스택(BB): 솔버 MTT 차트에서 흔히 나누는 깊이
@@ -76,7 +76,7 @@ GAP_WIDE = 0.95
 PRE_MIX = 0.006  # 프리플랍 블러프·오픈 빈도 섞기의 폭(τ = 팟 × 이 값, BB). 클수록 경계 근처를 넓게 섞는다(가정)
 MIN_FREQ = 0.05  # 이보다 낮은 빈도는 0으로 본다
 JAM_SPR = 3  # 포스트플랍에서 남은 스택이 팟의 이만큼보다 크면 올인을 추천하지 않는다
-OVERBET = 100  # 팟의 이 %보다 큰 벳은 벳 레인지가 폴러라이즈드(넛 + 블러프)일 때만 추천한다
+OVERBET = 100  # 팟의 이 %보다 큰 벳(올인 포함)은 넛 어드밴티지가 있고, 오버벳은 벳 레인지가 폴러라이즈드(넛 + 블러프)일 때만 추천한다
 JAM_SHARE = 0.4  # 레이즈 크기가 스택의 이만큼 이상이면 올인으로 바꾼다
 OVERCALL_PER_CALLER = 0.8  # 콜러가 한 명 늘 때마다 오버콜 폭을 이 배로 좁힌다(가정)
 # 셔브 구간: 푸시폴드보다 깊고 유효스택이 이 BB 이하면 오픈을 핸드마다 미니 레이즈와 오픈 셔브로 나눈다.
@@ -1178,6 +1178,24 @@ def postflop_width(seat: Seat, depth: str) -> float:
     return clamp(ratio(seat.read, [("vs_open.raise", sub), ("vs_open.call", sub)], depth))
 
 
+BLUFF_LEAN = (0.2, 3.0)  # 포스트플랍 블러프 배율(성향 bluff ÷ 기준 bluff)의 범위
+STRENGTH_LEAN = 0.25  # 콜 최소 족보 등급(call_strength)이 기준보다 한 등급 높을 때마다 콜다운에서 빼는 값(가정)
+
+
+def postflop_lean(seat: Seat) -> tuple[float, float, float]:
+    """포스트플랍 성향 (블러프 배율, 콜다운, 밸류 기준): 읽음의 소속 성향을 빈도로 가중 평균해 기준(TAG)과 비교한다(봇 성향 값).
+    블러프 배율 = bluff ÷ 기준, 콜다운 = call_down 차이 − STRENGTH_LEAN × call_strength 차이, 밸류 기준 = bet_strength 차이.
+    레크는 블러프가 적고(밸류 위주) 약한 패로 따라가며, 레귤러는 블러프가 더 섞이고 잘 접는다."""
+    if seat.read == DEFAULT_READ:
+        return NO_LEAN
+    total = sum(w for _, w in seat.read.members)
+    avg = lambda f: sum(f(s) * w for s, w in seat.read.members) / total
+    factor = min(BLUFF_LEAN[1], max(BLUFF_LEAN[0], avg(lambda s: s.bluff) / BASELINE.bluff))
+    sticky = avg(lambda s: s.call_down - BASELINE.call_down - STRENGTH_LEAN * (s.call_strength - BASELINE.call_strength))
+    strict = avg(lambda s: s.bet_strength - BASELINE.bet_strength)
+    return (round(factor, 2), round(max(-0.9, sticky), 2), round(strict, 2))
+
+
 MAX_PRESSURE = 4.0  # ICM 리스크 프리미엄의 상한(남은 칩이 아주 작을 때 비율이 튀지 않게)
 
 
@@ -1211,6 +1229,20 @@ def icm_pressure(t: Table):
     return bubble
 
 
+_starts: dict = {}
+
+
+def start_analysis(ranges: dict, slots: list[str], known: dict | None = None) -> dict:
+    """스트리트를 시작할 때 레인지끼리의 analyze(). 같은 스트리트의 노드마다 같으니 기억해 둔다(몬테카를로가 느리다).
+    known은 같은 입력으로 이미 센 결과(있으면 다시 세지 않는다)."""
+    key = (tuple((n, frozen(r)) for n, r in sorted(ranges.items())), tuple(slots))
+    if key not in _starts:
+        if len(_starts) > 64:
+            _starts.clear()
+        _starts[key] = known or analyze(ranges, slots)
+    return _starts[key]
+
+
 def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth_of, sizing) -> dict:
     """프리플랍이 끝난 뒤: 포스트플랍 액션을 따라가 남은 레인지, 보드 분석, 차례인 자리의 전략."""
     ranges = line_ranges(seats, ante, result["line"], depth_of, sizing, table.payouts, table.field, table.icm_weight)
@@ -1227,9 +1259,10 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
             held[n] = dict.fromkeys(keep, 1.0)
     start = Post(names, {s.name: round(table.total[s.name] - table.bets[s.name], 1) for s in alive}, table.pot)
     widths = {s.name: postflop_width(s, depth_of(table, s)) for s in alive}
+    leans = {s.name: postflop_lean(s) for s in alive}
     tokens = [x for x in params.get("post", "").split(",") if x]
     bubble = icm_pressure(table) if table.payouts else None
-    p, history, actor, end, public = replay(start, tokens, board, exact, {n: ranges[n] for n in names}, held, widths, bubble)
+    p, history, actor, end, public = replay(start, tokens, board, exact, {n: ranges[n] for n in names}, held, widths, bubble, leans)
     exact_ranges = {n: held.get(n) or public[n] for n in p.alive()}  # 계산용(콤보 키 그대로)
     shown = {n: {h: round(w, 3) for h, w in class_view(r).items() if w > 0.001} for n, r in exact_ranges.items()}  # 표 칸(클래스)
     focus = params.get("focus") if params.get("focus") in shown else p.alive()[0]
@@ -1248,12 +1281,15 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
            "assumed": board if board != slots[:exact] else [],  # 무늬를 모르는 칸을 채운 보드
            "street": STREETS[p.street] if actor else None,
            "end": end if history or exact >= 3 else f"{result['end']} · 플랍 카드를 고르면 포스트플랍 액션을 고를 수 있습니다",
-           "ranges": shown, "focus": focus,
+           "ranges": shown, "focus": focus, "leans": leans,  # 자리마다 포스트플랍 성향(블러프 배율, 콜다운, 밸류 기준)
            "analysis": analyze(exact_ranges, street_slots) if len(street_slots) >= 3 else None}
     if not actor:
         return out
     acts = post_options(p, actor)
-    results = post_node(p, actor, board, public, held, widths, sizes_of(p, actor), bubble)
+    results = post_node(p, actor, board, public, held, widths, sizes_of(p, actor), bubble, leans)
+    if leans[actor] != NO_LEAN:  # 성향을 읽은 자리는 그 성향대로 친다(블러프 빈도·콜다운)
+        facing = p.to_call > p.bets.get(actor, 0.0)
+        results = {k: dict(r, strategy=lean(r["strategy"], r["bluff"], facing, leans[actor], r["equity"])) for k, r in results.items()}
     icm_notes = []
     if bubble:  # 해설: 가장 무거운 상대와 맞설 때 잃는 칩이 얻는 칩보다 몇 배 무거운지
         b, who = max((bubble(p, actor, n), n) for n in p.alive() if n != actor)
@@ -1262,8 +1298,20 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
     # 추천 크기: 총 EV가 가장 큰 크기. 어느 크기에서도 벳·레이즈하는 핸드가 없으면 추천하지 않는다.
     # 한 스트리트만 보는 계산은 뒤 스트리트의 가치를 빼먹어 올인을 과대평가하므로, SPR이 JAM_SPR보다 크면 올인은 추천에서 뺀다.
     # 오버벳도 같은 까닭(뒤 스트리트의 가치·임플라이드 오즈를 빼먹어 지금 크게 거는 쪽이 부풀려진다)으로, 벳 레인지가 폴러라이즈드일
-    # 때만 추천한다. 머지드·리니어 레인지로 오버벳하는 건 일반적인 라인이 아니다
+    # 때만 추천한다. 머지드·리니어 레인지로 오버벳하는 건 일반적인 라인이 아니다.
+    # 팟보다 큰 벳(올인 포함)은 넛 어드밴티지가 있을 때만 추천한다: 한 스트리트 계산은 큰 벳일수록 폴드 에퀴티를 부풀려(상대의
+    # 체크레이즈·뒤 스트리트가 없다) 투오버 같은 핸드까지 체크로 밀어낸다. 넛츠급을 더 많이 가진 쪽이 크게 거는 게 일반적인 라인이다
     mine = p.bets.get(actor, 0.0)
+    # 레인지·넛 어드밴티지는 이번 스트리트를 시작할 때의 레인지끼리 본다(정한 핸드는 빼고). 이번 스트리트 액션으로 좁힌
+    # 레인지는 한 스트리트 계산의 버릇(체크 레인지에서 강한 핸드가 다 빠진다)이 섞여 넛츠급 비율이 왜곡된다
+    k = sum(h["street"] != STREETS[p.street] for h in history)
+    start_public = replay(start, tokens[:k], board, exact, {n: ranges[n] for n in names}, {}, widths, bubble, leans)[4] if k < len(tokens) else public
+    same = k == len(tokens) and not held  # 스트리트 첫 노드에 정한 핸드도 없으면 위 analysis와 같은 계산이다
+    out["advantage"] = advantage(start_analysis({n: start_public[n] for n in p.alive()}, street_slots,
+                                                out["analysis"] if same else None)["players"], actor)
+    nut_side = (out["advantage"] or {}).get("nut")
+    big = {o["to"] for o in acts if o["kind"] == "aggr"
+           and (o["to"] - p.to_call) / (p.pot + p.to_call - mine) * 100 > OVERBET and nut_side != "me"}
     deep = p.left[actor] > JAM_SPR * p.pot
     own = class_view(held.get(actor) or public[actor])
     weights = {h: combos(h) * own.get(h, 0) for h in own}
@@ -1273,7 +1321,7 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
         active = {h: weights.get(h, 0) * sum(f) for h, f in r["strategy"].items()}
         return range_shape({h: weights.get(h, 0) * f[0] for h, f in r["strategy"].items()}, active, r["equity"]) == "폴러라이즈드"
 
-    allowed = {o["to"] for o in acts if o["kind"] == "aggr" and not (deep and o["to"] - mine >= p.left[actor])
+    allowed = {o["to"] for o in acts if o["kind"] == "aggr" and not (deep and o["to"] - mine >= p.left[actor]) and o["to"] not in big
                and not ((o.get("pct") or 0) > OVERBET and o["to"] in results and not polar(o["to"]))}
     attacking = {k: r for k, r in results.items() if k in allowed and any(f[0] for f in r["strategy"].values())}
     recommended = max(attacking or results, key=lambda k: results[k]["total"])
@@ -1295,7 +1343,11 @@ def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth
         "view": view_option["token"] if view_option else None,
         "strategy": {h: {"raise": f[0], "call": f[1], "bluff": h in chosen["bluff"]} for h, f in chosen["strategy"].items()},
         "post_ev": {h: list(v) for h, v in chosen["ev"].items()},
-        "bet_sizes": [{"token": o["token"], "label": o["label"] + ("" if o["to"] in allowed else " (오버벳: 폴러라이즈드 아님, 추천 제외)"
+        # 핸드를 정했으면 크기마다 그 핸드의 (공격, 수동) 빈도: 퀴즈가 고른 크기로 벳해도 되는지 채점한다
+        "size_strategy": {o["token"]: results[o["to"]]["strategy"] for o in acts if o["kind"] == "aggr" and o["to"] in results}
+                         if held.get(actor) else {},
+        "bet_sizes": [{"token": o["token"], "label": o["label"] + ("" if o["to"] in allowed else " (넛 어드밴티지 없음, 추천 제외)"
+                                                               if o["to"] in big else " (오버벳: 폴러라이즈드 아님, 추천 제외)"
                                                                if (o.get("pct") or 0) > OVERBET else " (SPR>3, 추천 제외)"),
                        "ev": round(results[o["to"]]["total"], 2),
                    "best": o["to"] == recommended and bool(attacking)} for o in acts if o["kind"] == "aggr" and o["to"] in results],
