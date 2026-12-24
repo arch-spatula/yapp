@@ -317,6 +317,18 @@ class RangeViewTest(unittest.TestCase):
         self.assertNotIn("AA", rest)
         self.assertIn("A2o", rest)
 
+    def test_three_bet_splits_into_jams_at_40bb(self):
+        # 유효 40BB 이하에서 오픈을 받으면 3벳을 작은 3벳과 3벳 올인으로 나눈다: 4벳 올인에 콜할 AA는 작은 3벳,
+        # 콜하기엔 약한 A5s는 3벳 올인. 50BB는 나누지 않는다
+        sb = range_view("size=8&start=40&line=f,f,f,f,f,r")
+        self.assertEqual((sb["actor"], sb["raise_label"]), ("SB", "3벳 8"))
+        self.assertEqual(sb["strategy"]["AA"]["jam"], 0)
+        self.assertGreater(sb["strategy"]["A5s"]["jam"], 0.5)
+        self.assertFalse(any("jam" in f for f in range_view("size=8&start=50&line=f,f,f,f,f,r")["strategy"].values()))
+        rest = range_view("size=8&start=40&line=f,f,f,f,f,r,a,f,c")["ranges"]["SB"]  # 3벳 올인을 고르면 올인한 핸드만 남는다
+        self.assertNotIn("AA", rest)
+        self.assertIn("A5s", rest)
+
     def test_start_and_current_stacks(self):
         self.assertEqual(range_view("start=200")["depth"], "very_deep")
         data = range_view("start=200&stack=CO:30&" + CO_OPENS)

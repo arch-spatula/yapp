@@ -82,6 +82,7 @@ OVERCALL_PER_CALLER = 0.8  # 콜러가 한 명 늘 때마다 오버콜 폭을 �
 # 셔브 구간: 푸시폴드보다 깊고 유효스택이 이 BB 이하면 오픈을 핸드마다 미니 레이즈와 오픈 셔브로 나눈다.
 # 리쉬브를 받으면 콜할 핸드는 미니 레이즈(레이즈·콜), 나머지는 미니 레이즈·폴드와 오픈 셔브의 EV를 비교한다
 SHOVE_BB = 20
+THREE_BET_JAM_BB = 40  # 유효스택이 이 BB 이하면 오픈을 받았을 때 3벳을 작은 3벳과 3벳 올인으로 나눈다
 
 
 @dataclass(frozen=True)
@@ -714,18 +715,55 @@ def icm_note(t: Table, actor: Seat, last: Seat, shove, notes: list, details: lis
     return f
 
 
+def shallow(t: Table, actor: Seat) -> float:
+    """유효스택(BB): 내 스택과, 레이저가 있으면 레이저 가운데 가장 큰 스택, 없으면 폴드하지 않은 상대 가운데 가장 큰 스택 중 작은 쪽."""
+    others = [t.total[n] for n in t.raisers] or [t.total[s.name] for s in t.seats if s is not actor and s.name not in t.folded]
+    return min(t.total[actor.name], max(others)) if others else t.total[actor.name]
+
+
 def shove_band(t: Table, actor: Seat, depth: str) -> bool:
-    """셔브 구간(SHOVE_BB 설명)인가. 유효스택은 내 스택과 폴드하지 않은 상대 가운데 가장 큰 스택 중 작은 쪽이다."""
-    others = [t.total[s.name] for s in t.seats if s is not actor and s.name not in t.folded]
-    return depth == "short" and bool(others) and min(t.total[actor.name], max(others)) <= SHOVE_BB
+    """셔브 구간(SHOVE_BB 설명)인가."""
+    return depth == "short" and shallow(t, actor) <= SHOVE_BB
+
+
+def split_jams(t: Table, actor: Seat, strategy: dict, raise_option: dict, people: list[Responder],
+               jam_ev, other_ev) -> dict:
+    """레이즈를 핸드마다 작은 레이즈와 올인으로 나눈다: 핸드 → (공격 빈도, 콜 빈도, 공격 중 올인 비율).
+    다시 올리는 것(리쉬브·4벳 올인)을 받고 올인 콜이 폴드보다 나은 핸드는 작은 레이즈로 둔다(레이즈·콜: 다시 올리게 둔다).
+    나머지는 올인 EV(jam_ev)가 0보다 크면 작은 레이즈·폴드나 콜의 EV(other_ev)와의 차이로 올인 비율을 섞는다
+    (시그모이드, 폭은 PRE_MIX). 레이즈하지 않던 핸드도 올인이 낫다면 올인으로 바꾼다."""
+    tau = PRE_MIX * t.pot
+    main = facing(t, people)
+    to, bet = raise_option["to"], t.bets[actor.name]
+    eff = min(t.total[actor.name], t.total[main.seat.name])
+    final = t.pot - bet - t.bets[main.seat.name] + 2 * eff  # 다시 올린 올인을 콜했을 때 팟
+    result = {}
+    for h in GRID_HANDS:
+        r, c = strategy.get(h, (0.0, 0.0))[:2]
+        m = jam_ev(h)
+        stand = main.reraise and equity_vs(h, main.reraise) * final - (eff - bet) >= -(to - bet)
+        if m > 0 and not stand:
+            gap = (m - max(other_ev(h, r, c), 0)) / tau
+            jam = 1 / (1 + math.exp(-max(-50.0, min(50.0, gap))))
+        else:
+            jam = 0.0
+        total = max(r, jam)
+        if total < MIN_FREQ:
+            total = 0.0
+        call = min(c, 1 - total)
+        if total or call:
+            result[h] = (round(total, 2), round(call, 2), round(jam / total, 2) if total else 0.0)
+    return result
+
+
+def jam_size(strategy: dict, part: bool) -> float:
+    """공격 중 올인(part) 또는 작은 레이즈의 비율(전체 핸드의 %)."""
+    return sum(combos(h) * f[0] * (f[2] if part else 1 - f[2]) for h, f in strategy.items() if len(f) > 2) / 13.26
 
 
 def split_shoves(t: Table, actor: Seat, depth: str, strategy: dict, raise_option: dict, ante_f: float,
                  notes: list, details: list) -> dict:
-    """셔브 구간의 오픈: 핸드 → (공격 빈도, 0, 그중 올인 비율).
-    리쉬브를 받고 올인 콜이 폴드보다 나은 핸드는 미니 레이즈로 연다(레이즈·콜: 리쉬브를 끌어낸다).
-    나머지는 오픈 셔브 EV(푸시폴드 계산)가 0보다 크면 미니 레이즈·폴드 EV와의 차이로 올인 비율을 섞는다(시그모이드, 폭은 PRE_MIX).
-    미니 레이즈 레인지 밖이어도 셔브 EV가 0보다 크면 셔브로 연다."""
+    """셔브 구간의 오픈: 미니 레이즈와 오픈 셔브(푸시폴드 계산)로 나눈다(split_jams)."""
     # 받는 쪽은 얕은 스택이라 3벳 대신 리쉬브 레인지로도 다시 올린다(봇의 RESHOVE_BB와 같다)
     group = OPENER_GROUP[actor.key] if OPENER_GROUP.get(actor.key) in ("EP", "MP") else "LATE"
     reshove = parse(RANGES["reshove"][group])
@@ -733,29 +771,31 @@ def split_shoves(t: Table, actor: Seat, depth: str, strategy: dict, raise_option
               for r in responders(t, actor, depth)]
     pushes = push_range(t, actor, scale(parse(RANGES["short"]["push"]), ante_f), True)
     margins = push_margins(push_setup(t, actor, True), pushes)
-    tau = PRE_MIX * t.pot
+    to = raise_option["to"]
+    result = split_jams(t, actor, strategy, raise_option, people, margins.get,
+                        lambda h, r, c: raise_ev(h, t, actor, to, False, people))
+    notes.append(f"셔브 구간: 미니 레이즈 {jam_size(result, False):.0f}% · 오픈 셔브 {jam_size(result, True):.0f}%")
+    details.append(f"셔브 구간(유효 {SHOVE_BB}BB 이하): 리쉬브({facing(t, people).seat.name}의 다시 올리는 레인지)를 받고 "
+                   "콜할 핸드는 미니 레이즈로 열고, 나머지는 미니 레이즈·폴드와 오픈 셔브(푸시폴드 계산)의 EV를 비교해 "
+                   "나은 쪽으로 연다. 차이가 작으면 섞는다")
+    return result
+
+
+def split_three_bets(t: Table, actor: Seat, depth: str, strategy: dict, raise_option: dict, total: float,
+                     notes: list, details: list) -> dict:
+    """유효스택 THREE_BET_JAM_BB 이하에서 오픈을 받았을 때: 3벳을 작은 3벳과 3벳 올인으로 나눈다(split_jams).
+    올인하지 않으면 작은 3벳 뒤 4벳에 폴드하거나(레이즈하던 핸드), 콜한다(콜하던 핸드)."""
+    people = responders(t, actor, depth)
     main = facing(t, people)
-    to, bet = raise_option["to"], t.bets[actor.name]
-    eff = min(t.total[actor.name], t.total[main.seat.name])
-    final = t.pot - bet - t.bets[main.seat.name] + 2 * eff  # 리쉬브를 콜했을 때 팟
-    result = {}
-    for h in GRID_HANDS:
-        r = strategy.get(h, (0.0, 0.0))[0]
-        m = margins[h]
-        stand = main.reraise and equity_vs(h, main.reraise) * final - (eff - bet) >= -(to - bet)
-        if m > 0 and not stand:
-            gap = (m - max(raise_ev(h, t, actor, to, False, people), 0)) / tau
-            jam = 1 / (1 + math.exp(-max(-50.0, min(50.0, gap))))
-        else:
-            jam = 0.0
-        total = max(r, jam)
-        if total >= MIN_FREQ:
-            result[h] = (round(total, 2), 0.0, round(jam / total, 2))
-    size = lambda part: sum(combos(h) * f[0] * (f[2] if part else 1 - f[2]) for h, f in result.items()) / 13.26
-    notes.append(f"셔브 구간: 미니 레이즈 {size(False):.0f}% · 오픈 셔브 {size(True):.0f}%")
-    details.append(f"셔브 구간(유효 {SHOVE_BB}BB 이하): 리쉬브({main.seat.name}의 다시 올리는 레인지)를 받고 콜할 핸드는 "
-                   "미니 레이즈로 열고, 나머지는 미니 레이즈·폴드와 오픈 셔브(푸시폴드 계산)의 EV를 비교해 나은 쪽으로 연다. "
-                   "차이가 작으면 섞는다")
+    to = raise_option["to"]
+
+    def other(h, r, c):
+        return max(raise_ev(h, t, actor, to, False, people) if r else 0.0, call_ev(h, t, actor, main) if c else 0.0)
+    result = split_jams(t, actor, strategy, raise_option, people,
+                        lambda h: raise_ev(h, t, actor, total, True, people), other)
+    notes.append(f"3벳 {jam_size(result, False):.0f}% · 3벳 올인 {jam_size(result, True):.0f}%")
+    details.append(f"유효 {THREE_BET_JAM_BB}BB 이하: {main.seat.name}의 4벳(올인)에 콜할 핸드는 작은 3벳으로, 나머지는 3벳 올인 EV와 "
+                   "작은 3벳·폴드나 콜의 EV를 비교해 나은 쪽으로 나눈다. 차이가 작으면 섞는다")
     return result
 
 
@@ -841,6 +881,8 @@ def strategy_for(t: Table, actor: Seat, depth: str, ante_f: float):
 
     strategy = mix(value, call - value)
     bluff, evs = add_bluffs(t, actor, depth, strategy, value | call, raise_option, notes, details)
+    if level == 1 and raise_option["token"] == "r" and shallow(t, actor) <= THREE_BET_JAM_BB:  # 얕으면 3벳을 작은 3벳과 올인으로 나눈다
+        strategy = split_three_bets(t, actor, depth, strategy, raise_option, t.total[actor.name], notes, details)
     return strategy, bluff, evs, notes, details, name
 
 
