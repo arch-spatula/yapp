@@ -359,9 +359,10 @@ function cellStyle(hand) {
   if (data.actor) {
     const f = (data.strategy || {})[hand];
     if (!f) return "";
-    const r = f.raise * 100, c = r + f.call * 100;
+    const r = f.raise * 100, c = r + f.call * 100, j = r * (1 - (f.jam || 0));  // j까지 레이즈, j~r은 올인(셔브 구간의 오픈)
     const color = data.raise_jam ? (f.bluff ? "var(--jam-bluff)" : "var(--jam)") : (f.bluff ? "var(--bluff)" : "var(--raise)");  // 올인(셔브)은 진한 색
-    return `linear-gradient(to right, ${color} ${r}%, var(--call) ${r}% ${c}%, var(--fold) ${c}%)`;
+    const jam = f.bluff ? "var(--jam-bluff)" : "var(--jam)";
+    return `linear-gradient(to right, ${color} ${j}%, ${jam} ${j}% ${r}%, var(--call) ${r}% ${c}%, var(--fold) ${c}%)`;
   }
   const w = data.ranges && data.ranges[data.focus] ? data.ranges[data.focus][hand] || 0 : 0;
   if (!w) return "";
@@ -466,6 +467,7 @@ function renderChart() {
     const [vc, bc] = data.raise_jam ? ["var(--jam)", "var(--jam-bluff)"] : ["var(--raise)", "var(--bluff)"];
     legend.innerHTML = `<span><i style="background:${vc}"></i>${raise}${bluffs ? " (밸류)" : ""}</span>` +
       (bluffs ? `<span><i style="background:${bc}"></i>${raise} (블러프, EV+)</span>` : "") +
+      (Object.values(data.strategy || {}).some(f => f.jam) ? `<span><i style="background:var(--jam)"></i>${data.options.find(o => o.token === "a").label}</span>` : "") +
       `<span><i style="background:var(--call)"></i>${data.call_label || "콜"}</span><span><i style="background:var(--fold)"></i>폴드</span>`;
   } else {
     legend.innerHTML = data.analysis && Object.keys(data.analysis.classes).length

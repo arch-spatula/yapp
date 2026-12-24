@@ -232,7 +232,7 @@ class RangeViewTest(unittest.TestCase):
         self.assertEqual((data["actor"], data["spot"]), ("LJ", "4벳을 받음"))
         self.assertEqual(data["raise_label"], "5벳 33")
         # 딥스택이면 6벳까지 레이즈로 간다.
-        data = range_view("start=500&line=f,r,f,r,f,f,f,f,f,r,r,r")
+        data = range_view("stack=UTG%2B1:500&stack=LJ:500&line=f,r,f,r,f,f,f,f,f,r,r,r")
         self.assertEqual((data["actor"], data["spot"]), ("LJ", "6벳을 받음"))
         # 콜드 3벳 이상, 스퀴즈, 림프 팟
         self.assertEqual(range_view("line=f,r,f,r")["spot"], "콜드로 3벳을 받음")
@@ -244,7 +244,7 @@ class RangeViewTest(unittest.TestCase):
         self.assertEqual(range_view("line=f,x,r")["line"], ["f"])
 
     def test_bluffs_only_when_raise_ev_is_positive(self):
-        for line in ("", TO_BTN, CO_OPENS, BTN_3BETS, "line=f,r,f,r,f,f,f,f,f,r", "line=f,r,f,r", "start=500&line=f,r,f,r,f,f,f,f,f,r,r"):
+        for line in ("", TO_BTN, CO_OPENS, BTN_3BETS, "line=f,r,f,r,f,f,f,f,f,r", "line=f,r,f,r", "start=200&line=f,r,f,r,f,f,f,f,f,r,r"):
             data = range_view(line)
             bluffs = {h for h, f in data["strategy"].items() if f["bluff"]}
             self.assertTrue(all(data["ev"][h] > 0 for h in bluffs), line)  # 손으로 고른 블러프는 없다
@@ -302,10 +302,25 @@ class RangeViewTest(unittest.TestCase):
         keep = lambda q: weight(q) + weight(q, "call")  # 4벳 + 콜
         self.assertGreater(keep(BTN_3BETS + "&lock=BTN:MANIAC"), keep(BTN_3BETS))
 
+    def test_shove_band_splits_opens(self):
+        # 시작 스택은 MTT 차트의 깊이로 나눈다. 13~20BB는 셔브 구간: 리쉬브에 콜할 AA는 미니 레이즈, 리쉬브에 접을 약한 A는
+        # 오픈 셔브로 나눈다. 25BB는 숏 구간이라 나누지 않는다
+        self.assertEqual(range_view("")["starts"], [10, 15, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200])
+        sb = range_view("size=8&start=15&line=f,f,f,f,f,f")
+        self.assertEqual((sb["actor"], sb["depth_label"], sb["spot"]), ("SB", "셔브 13~20BB", "오픈 · 셔브 구간"))
+        self.assertEqual(sb["strategy"]["AA"]["jam"], 0)
+        self.assertGreater(sb["strategy"]["A2o"]["jam"], 0.5)
+        self.assertEqual([o["token"] for o in sb["options"]], ["f", "c", "r", "a"])
+        self.assertFalse(any("jam" in f for f in range_view("size=8&start=25&line=f,f,f,f,f,f")["strategy"].values()))
+        # 오픈 셔브를 고르면 그 자리 레인지는 셔브한 핸드만 남는다
+        rest = range_view("size=8&start=15&line=f,f,f,f,f,f,a,c")["ranges"]["SB"]
+        self.assertNotIn("AA", rest)
+        self.assertIn("A2o", rest)
+
     def test_start_and_current_stacks(self):
-        self.assertEqual(range_view("start=500")["depth"], "very_deep")
-        data = range_view("start=500&stack=CO:30&" + CO_OPENS)
-        self.assertEqual((data["effective"], data["depth"]), (30, "short"))  # 내 500BB가 아니라 상대 30BB로 잰다
+        self.assertEqual(range_view("start=200")["depth"], "very_deep")
+        data = range_view("start=200&stack=CO:30&" + CO_OPENS)
+        self.assertEqual((data["effective"], data["depth"]), (30, "short"))  # 내 200BB가 아니라 상대 30BB로 잰다
         self.assertEqual(range_view("stack=BB:60&" + CO_OPENS)["depth"], "mid")  # 내가 더 짧으면 내 스택
         # 10BB면 오픈이 곧 올인이고, 올인을 받으면 콜만 한다.
         self.assertEqual([o["token"] for o in range_view("stack=CO:10&line=f,f,f,f,f")["options"]], ["f", "c", "a"])

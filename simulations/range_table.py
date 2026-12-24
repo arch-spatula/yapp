@@ -36,7 +36,7 @@ from simulations.icm import icm, payouts as game_payouts
 from simulations.postflop import STREETS, Post, node as post_node, options as post_options, replay, sizes_of
 
 TABLE_SIZES = list(range(2, 12))
-START_STACKS = [30, 50, 100, 200, 300, 500]  # 경기 시작 스택(BB)
+START_STACKS = [10, 15, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200]  # 경기 시작 스택(BB): 솔버 MTT 차트에서 흔히 나누는 깊이
 MAX_BB = 10000  # 입력받는 스택·얼리칩(BB)의 상한
 # 앤티: 이름 → (화면 이름, 자리 하나가 내는 앤티를 (인원, 자리가 BB인지)로 구하는 함수)
 ANTES = {"none": ("없음", lambda n, bb: 0.0), "bb": ("BB 앤티 (1BB)", lambda n, bb: 1.0 if bb else 0.0),
@@ -79,6 +79,9 @@ JAM_SPR = 3  # 포스트플랍에서 남은 스택이 팟의 이만큼보다 크
 OVERBET = 100  # 팟의 이 %보다 큰 벳은 벳 레인지가 폴러라이즈드(넛 + 블러프)일 때만 추천한다
 JAM_SHARE = 0.4  # 레이즈 크기가 스택의 이만큼 이상이면 올인으로 바꾼다
 OVERCALL_PER_CALLER = 0.8  # 콜러가 한 명 늘 때마다 오버콜 폭을 이 배로 좁힌다(가정)
+# 셔브 구간: 푸시폴드보다 깊고 유효스택이 이 BB 이하면 오픈을 핸드마다 미니 레이즈와 오픈 셔브로 나눈다.
+# 리쉬브를 받으면 콜할 핸드는 미니 레이즈(레이즈·콜), 나머지는 미니 레이즈·폴드와 오픈 셔브의 EV를 비교한다
+SHOVE_BB = 20
 
 
 @dataclass(frozen=True)
@@ -711,6 +714,51 @@ def icm_note(t: Table, actor: Seat, last: Seat, shove, notes: list, details: lis
     return f
 
 
+def shove_band(t: Table, actor: Seat, depth: str) -> bool:
+    """셔브 구간(SHOVE_BB 설명)인가. 유효스택은 내 스택과 폴드하지 않은 상대 가운데 가장 큰 스택 중 작은 쪽이다."""
+    others = [t.total[s.name] for s in t.seats if s is not actor and s.name not in t.folded]
+    return depth == "short" and bool(others) and min(t.total[actor.name], max(others)) <= SHOVE_BB
+
+
+def split_shoves(t: Table, actor: Seat, depth: str, strategy: dict, raise_option: dict, ante_f: float,
+                 notes: list, details: list) -> dict:
+    """셔브 구간의 오픈: 핸드 → (공격 빈도, 0, 그중 올인 비율).
+    리쉬브를 받고 올인 콜이 폴드보다 나은 핸드는 미니 레이즈로 연다(레이즈·콜: 리쉬브를 끌어낸다).
+    나머지는 오픈 셔브 EV(푸시폴드 계산)가 0보다 크면 미니 레이즈·폴드 EV와의 차이로 올인 비율을 섞는다(시그모이드, 폭은 PRE_MIX).
+    미니 레이즈 레인지 밖이어도 셔브 EV가 0보다 크면 셔브로 연다."""
+    # 받는 쪽은 얕은 스택이라 3벳 대신 리쉬브 레인지로도 다시 올린다(봇의 RESHOVE_BB와 같다)
+    group = OPENER_GROUP[actor.key] if OPENER_GROUP.get(actor.key) in ("EP", "MP") else "LATE"
+    reshove = parse(RANGES["reshove"][group])
+    people = [Responder(r.seat, r.range, r.reraise | (reshove & r.range), r.call - reshove)
+              for r in responders(t, actor, depth)]
+    pushes = push_range(t, actor, scale(parse(RANGES["short"]["push"]), ante_f), True)
+    margins = push_margins(push_setup(t, actor, True), pushes)
+    tau = PRE_MIX * t.pot
+    main = facing(t, people)
+    to, bet = raise_option["to"], t.bets[actor.name]
+    eff = min(t.total[actor.name], t.total[main.seat.name])
+    final = t.pot - bet - t.bets[main.seat.name] + 2 * eff  # 리쉬브를 콜했을 때 팟
+    result = {}
+    for h in GRID_HANDS:
+        r = strategy.get(h, (0.0, 0.0))[0]
+        m = margins[h]
+        stand = main.reraise and equity_vs(h, main.reraise) * final - (eff - bet) >= -(to - bet)
+        if m > 0 and not stand:
+            gap = (m - max(raise_ev(h, t, actor, to, False, people), 0)) / tau
+            jam = 1 / (1 + math.exp(-max(-50.0, min(50.0, gap))))
+        else:
+            jam = 0.0
+        total = max(r, jam)
+        if total >= MIN_FREQ:
+            result[h] = (round(total, 2), 0.0, round(jam / total, 2))
+    size = lambda part: sum(combos(h) * f[0] * (f[2] if part else 1 - f[2]) for h, f in result.items()) / 13.26
+    notes.append(f"셔브 구간: 미니 레이즈 {size(False):.0f}% · 오픈 셔브 {size(True):.0f}%")
+    details.append(f"셔브 구간(유효 {SHOVE_BB}BB 이하): 리쉬브({main.seat.name}의 다시 올리는 레인지)를 받고 콜할 핸드는 "
+                   "미니 레이즈로 열고, 나머지는 미니 레이즈·폴드와 오픈 셔브(푸시폴드 계산)의 EV를 비교해 나은 쪽으로 연다. "
+                   "차이가 작으면 섞는다")
+    return result
+
+
 def strategy_for(t: Table, actor: Seat, depth: str, ante_f: float):
     """(핸드 → (레이즈, 콜) 빈도, 블러프 핸드, 블러프 후보의 레이즈 EV, 화면용 짧은 설명, 자세한 설명, 상황 이름)."""
     by_name = {s.name: s for s in t.seats}
@@ -763,6 +811,9 @@ def strategy_for(t: Table, actor: Seat, depth: str, ante_f: float):
         strategy = {h: (OPEN_EDGE_FREQ if h in edge else 1.0, 0.0) for h in hands}
         bluff, evs = (add_bluffs(t, actor, depth, strategy, hands, raise_option, notes, details, keep_size=True)
                       if raise_option else (frozenset(), {}))
+        if shove_band(t, actor, depth) and raise_option and raise_option["token"] == "r":
+            strategy = split_shoves(t, actor, depth, strategy, raise_option, ante_f, notes, details)
+            return strategy, bluff, evs, notes, details, "오픈 · 셔브 구간"
         return strategy, bluff, evs, notes, details, "오픈"
 
     # 레이즈를 받았다. 밸류·콜은 기준 표에서, 넓게 공격하는 상대에게는 넓게 받는다.
@@ -855,7 +906,9 @@ def line_ranges(seats: list[Seat], ante: str, line: list[str], depth_of, sizing:
         if not t.raisers and token == "c" and actor.key != "BB":  # 림프는 모델에 없으니 림프 레인지로 본다
             freq = {h: 1.0 for h in parse(RANGES["limp"]["call"])}
         else:
-            freq = {h: f[part] for h, f in strategy.items() if f[part]}
+            freq = {h: f[part] * (f[2] if token == "a" else 1 - f[2]) if part == 0 and len(f) > 2 else f[part]
+                    for h, f in strategy.items()}  # 셔브 구간의 오픈은 공격을 미니 레이즈와 올인으로 나눈다
+            freq = {h: v for h, v in freq.items() if v}
         if freq:
             weights[actor.name] = {h: w * freq.get(h, 0.0) for h, w in weights[actor.name].items()}
     return weights
@@ -1015,12 +1068,14 @@ def range_view(query: str) -> dict:
         details.append("레인지 유형: 폴드하지 않는 레인지를 차트의 핸드 강도 순서로 세워 본 모양"
                        "(리니어·머지드·폴러라이즈드·컨덴스드, 캡드 = 넛츠급이 거의 없음)")
     result.update({
-        "depth": depth, "depth_label": depth_label(BASELINE, depth), "effective": effective(table, actor),
+        "depth": depth, "effective": effective(table, actor),
+        "depth_label": f"셔브 {BASELINE.push_bb + 1}~{SHOVE_BB}BB" if shove_band(table, actor, depth) else depth_label(BASELINE, depth),
         "spot": spot, "options": acts,
         "raise_label": raise_option["label"] if raise_option else "",
         "raise_jam": bool(raise_option) and raise_option["token"] == "a",  # 차트의 레이즈가 올인(셔브)이다
         "call_label": next(o["label"] for o in acts if o["token"] == "c"),
         "strategy": {h: {"raise": round(f[0], 2), "call": round(f[1], 2), "bluff": h in bluff}
+                     | ({"jam": f[2]} if len(f) > 2 else {})  # jam: 공격 중 올인 비율(셔브 구간의 오픈)
                      for h, f in strategy.items() if f[0] or f[1]},
         "ev": {h: round(ev, 2) for h, ev in evs.items()},  # 블러프 후보(밸류·콜이 아닌 핸드)의 레이즈 EV(BB)
         "raise_pct": round(share(0) / 13.26), "call_pct": round(share(1) / 13.26),

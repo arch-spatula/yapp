@@ -99,7 +99,9 @@ def act(rng: random.Random, data: dict, hand: str) -> str:
     tokens = {o["token"] for o in data["options"]}
     x = rng.random()
     if x < f["raise"]:
-        return (data.get("view") or "a") if data.get("street") else ("r" if "r" in tokens else "a")
+        if data.get("street"):
+            return data.get("view") or "a"
+        return "r" if "r" in tokens and rng.random() >= f.get("jam", 0) else "a"  # jam: 공격 중 올인 비율(셔브 구간의 오픈)
     if x < f["raise"] + f["call"] or "f" not in tokens:
         return "c" if "c" in tokens else "x"
     return "f"
@@ -309,7 +311,8 @@ def answer_of(rng: random.Random, data: dict, cls: str, combo: str, board: list,
     if data.get("street"):
         size_token = next((z["token"] for z in sizes if z["best"]), None)
     else:
-        size_token = "a" if "올인" in (data["raise_label"] or "") or "r" not in tokens else "r"
+        size_token = "a" if "올인" in (data["raise_label"] or "") or "r" not in tokens or f.get("jam", 0) > 0.5 else "r"
+        recommended = next((o["label"] for o in data["options"] if o["token"] == size_token), recommended)
     ev = data.get("post_ev", {}).get(cls) if data.get("street") else data.get("ev", {}).get(cls)
     top = next((z["ev"] for z in sizes if z["token"] == size_token), None) if data.get("street") else None
     close = [z["token"] for z in sizes if top is not None and "추천 제외" not in z["label"]
