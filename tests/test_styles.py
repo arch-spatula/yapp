@@ -430,6 +430,23 @@ class SavvyPostflopTest(unittest.TestCase):
         self.assertEqual(facing(TAG, 1200), "Folding")
         self.assertEqual(facing(TAG, 300), "CheckingOrCalling")
         self.assertIn("CheckingOrCalling", {facing(combine(TAG, styles.HERO_CALLER), 1200, seed) for seed in range(20)})
+        self.assertEqual(facing(TAG, 750), "Folding")  # 2/3 팟 벳이 칩 단위로 반올림돼 조금 작아도 큰 벳이다
+
+    def test_folds_weak_pair_to_big_turn_bet(self):
+        # BB(0번)의 세컨드 페어(7): 턴에서 2/3 팟 벳을 받으면 접고, 1/4 팟 벳에는 콜한다. 탑페어(KQ)는 큰 벳에도 콜한다.
+        # 숙련되지 않은 성향(피쉬)은 약한 페어로도 따라간다
+        def facing(style, hand, bet, seed=0):
+            state = flop_state([hand, "3s4s"], "Kc7s2h")
+            state.check_or_call()
+            state.check_or_call()
+            state.deal_board("Td")
+            state.check_or_call()
+            state.complete_bet_or_raise_to(bet)
+            return decide(style, state, seed)[0]
+        self.assertEqual({facing(TAG, "7d6c", 800, seed) for seed in range(20)}, {"Folding"})
+        self.assertEqual(facing(TAG, "7d6c", 300), "CheckingOrCalling")
+        self.assertEqual(facing(TAG, "KdQh", 800), "CheckingOrCalling")
+        self.assertEqual(facing(FISH, "7d6c", 800), "CheckingOrCalling")
 
     def test_counterfeited_two_pair(self):
         # 레이저(버튼)가 A75 플랍에 투페어. 턴 2·리버 2로 보드가 페어가 되면 75는 7 원페어(A 원페어가 AA22로 이긴다)라

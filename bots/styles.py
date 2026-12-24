@@ -91,7 +91,9 @@ BLUFFER_SHOWN, BLUFFER_AT = 2, 0.5  # 쇼다운에 공개된 리버 벳이 이�
 HONEST_SHOWN = 3  # 공개된 리버 벳이 이만큼 이상인데 에어가 한 번도 없으면 정직(큰 리버 벳에 탑페어도 접는다)
 POLAR_SHOWN = 2  # 공개된 리버 오버벳이 이만큼 이상이고 에어와 투페어 이상이 각각 있으면 폴라 사이즈(오버벳을 페어로 받는다)
 SB_FLAT_TO_3BET = 0.3  # SB에서 앞에 콜러 없이 오픈을 받으면 3벳 아니면 폴드: 콜하던 핸드 중 강한 이만큼(콤보)을 3벳으로 올린다
-RIVER_FOLD_BET = 2 / 3  # 리버에서 팟의 이만큼 이상 벳을 받으면 약한 페어는 접는다(봇의 리버 벳은 밸류 위주다)
+# 턴·리버에서 팟의 이만큼 이상 벳을 받으면 약한 페어는 접는다(봇의 턴·리버 벳은 밸류 위주다). 턴에서는 call_down 확률로 버틴다.
+# 2/3 팟 벳이 칩 단위로 반올림돼 조금 작아져도 큰 벳으로 본다
+WEAK_FOLD_BET = 0.6
 
 
 def blind_realization(hand: str, equity: float) -> float:
@@ -1059,11 +1061,13 @@ class StyleBot:
         # 내 벳이 처음 레이즈를 받았을 때만(재레이즈·턴·리버 레이즈는 밸류 위주라 좁게 받는다). vs_raise를 정한 성향(유리대포)은 그대로 접는다
         hold_vs_raise = (s.savvy and street == 1 and len(bettors) == 2 and s.vs_raise is None
                          and (top_pair or overpair or outs >= 8) and TAG_CHECK_RAISER not in marks)
-        # 리버 벳: 블러퍼(폴라 사이즈의 오버벳 포함)에게는 페어로 받고, 정직한 사람의 큰 벳에는 탑페어도 접는다
+        # 리버 벳: 블러퍼(폴라 사이즈의 오버벳 포함)에게는 페어로 받고, 정직한 사람의 큰 벳에는 탑페어도 접는다.
+        # 턴·리버의 큰 벳에는 약한 페어를 접는다(턴은 call_down 확률로 버틴다)
         catch = s.savvy and street == 3 and strength >= 1 and (
             TAG_BLUFFER in marks or (TAG_POLAR in marks and bet_share >= 1))
-        weak_river = (s.savvy and street == 3 and strength == 1 and not overpair and bet_share >= RIVER_FOLD_BET
-                      and s.river_call_down is None and (not top_pair or TAG_HONEST in marks) and not catch)
+        weak_late = (s.savvy and street >= 2 and strength == 1 and not overpair and bet_share >= WEAK_FOLD_BET
+                     and (not top_pair or (street == 3 and TAG_HONEST in marks)) and not catch
+                     and (s.river_call_down is None if street == 3 else not self._chance(call_down)))
 
         def fold_or_sunk_call():  # 많이 넣은 판은 아까워서 따라간다
             if sunk and self._chance(s.sunk_cost):
@@ -1091,7 +1095,7 @@ class StyleBot:
             self._raise_to(state, max(state.bets) * 3)
         elif s.savvy and street < 3 and outs >= 8 and not all_in and self._chance(SEMI_RAISE * semi_bluff):
             self._raise_to(state, max(state.bets) * 3)  # 드로우로 세미블러프 레이즈(먼저 체크했으면 체크레이즈)
-        elif weak_river and not draw_ok:
+        elif weak_late and not draw_ok:
             fold_or_sunk_call()
         elif strength >= s.call_strength or draw_ok or floating or catch or self.rng.random() < call_down:
             if pot_odds <= CRY_ODDS and strength <= s.call_strength and self._chance(s.no_commit):
