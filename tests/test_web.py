@@ -252,6 +252,28 @@ class RangeViewTest(unittest.TestCase):
         self.assertEqual(range_view("size=5&lock=BB:REC&line=f,f,f,c,r3")["actor"], "SB")
         self.assertEqual(range_view("size=5&line=f,f,f,c,r3,r")["actor"], "BB")
 
+    def test_jam_after_own_raise_is_called_by_pot_odds(self):
+        # 16BB: SB가 2BB로 오픈하고 BB가 올인. 팟 오즈(약 43%)로 받는다: AT·77은 콜, 96s는 폴드(예전엔 JJ+·AK만 콜했다)
+        data = range_view("size=6&stack=SB:16&stack=BB:16&line=f,f,f,f,r,a")
+        calls = {h for h, f in data["strategy"].items() if f["call"]}
+        self.assertTrue({"ATo", "77", "AA"} <= calls)
+        self.assertNotIn("96s", calls)
+        self.assertTrue(any("팟 오즈" in d for d in data["details"]))
+
+    def test_sb_limp_shove(self):
+        # 16BB SB: 림프 셔브 레인지의 일부를 림프하고, BB가 아이솔레이션 레이즈하면 올인한다. BB는 그 올인을 팟 오즈로 받는다
+        open_ = range_view("size=6&stack=SB:16&stack=BB:16&line=f,f,f,f")["strategy"]
+        self.assertGreater(open_["AA"]["call"], 0)
+        self.assertEqual(open_["T4o"]["call"] if "T4o" in open_ else 0, 0)
+        data = range_view("size=6&stack=SB:16&stack=BB:16&line=f,f,f,f,c,r")
+        self.assertEqual(data["spot"], "림프 셔브")
+        self.assertTrue(all(data["strategy"][h]["raise"] == 1 for h in ("AA", "A5o", "22")))
+        calls = {h for h, f in range_view("size=6&stack=SB:16&stack=BB:16&line=f,f,f,f,c,r,a")["strategy"].items() if f["call"]}
+        self.assertTrue({"AJo", "55"} <= calls)
+        self.assertNotIn("Q4o", calls)
+        # 깊으면 림프 셔브가 없다
+        self.assertEqual(range_view("size=6&line=f,f,f,f")["strategy"]["AA"]["call"], 0)
+
     def test_bluffs_only_when_raise_ev_is_positive(self):
         for line in ("", TO_BTN, CO_OPENS, BTN_3BETS, "line=f,r,f,r,f,f,f,f,f,r", "line=f,r,f,r", "start=200&line=f,r,f,r,f,f,f,f,f,r,r"):
             data = range_view(line)

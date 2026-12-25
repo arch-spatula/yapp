@@ -58,6 +58,8 @@ IMPLIED_BEHIND = 3  # 블라인드가 아닌 자리에서 오픈을 받았을 �
 # 같은 [overcall] 핸드(셋을 노리는 페어, 수딧 A·커넥터)로 임플라이드 오즈 콜을 한다
 LIMP_SHOVE_BB = 15  # 유효스택이 이 BB 이하이고 앞이 모두 폴드했으면 프리미엄으로 가끔 림프했다가 레이즈가 오면 올인한다
 LIMP_TRAP = 0.3
+LIMP_JAM_BB, SB_LIMP_JAM = 20, 0.5  # SB 림프 셔브(ranges.toml의 limp_shove): 이 BB 이하에서 이 확률(× savvy)로 림프했다가 올인한다
+LIMP_JAM = frozenset(parse(RANGES["limp_shove"]["sb"]))
 PREMIUMS = frozenset(parse("QQ+, AKs, AKo"))
 BUBBLE_BIG = 1.3  # 버블에서 테이블 2위보다 이 배수 이상 많으면 칩리더로 압박한다
 BUBBLE_PRESSURE = 0.5  # 칩리더의 오픈·3벳 배율에 더하는 비율
@@ -304,6 +306,7 @@ SCARED_RAISE = 0.15  # 프리플랍 레이즈가 스택의 이만큼을 넘으�
 CHEAP_CALL = 0.2  # 콜에 필요한 승률이 이 이하면(짧은 올인 등) 콜 기준 이상의 패는 따라간다
 # 홈게임 초보의 습관(Style의 loose_raise ~ deep_call)에 쓰는 기준. 조사된 자료가 없어 가정한 값이다.
 SHORT_BB = 25  # 스택이 이 BB 이하면 BB에서 레이즈를 받았을 때 너무 사린다(short_fold)
+JAM_SHARE = 0.4  # 4벳(3벳의 2.2배)이 유효스택의 이만큼 이상이면 올인한다(남기는 칩으로는 접을 수 없다). range_table.JAM_SHARE와 같다
 JAM_4BET_BB = 40  # 숙련된 성향은 스택이 이 BB 이상일 때 4벳 이상 올인에 vs_4bet.raise(QQ+·AK)로만 콜한다
 DEEP_BB = 50  # 스택이 이 BB 이상이면 3벳 이상을 받아도 사리지 않는다(deep_call)
 SUNK_SHARE = 0.25  # 이번 판에 시작 스택의 이만큼 넘게 넣었으면 아까워서 따라간다(sunk_cost)
@@ -945,12 +948,18 @@ class StyleBot:
             amount = low
         state.complete_bet_or_raise_to(min(max(amount, low), high))
 
+    def _four_bet_to(self, state: State) -> float:
+        """4벳 크기: 3벳의 2.2배. 유효스택의 JAM_SHARE 이상이면 올인(4벳 셔브)."""
+        player = state.actor_index
+        to = 2.2 * max(state.bets)
+        return state.stacks[player] + state.bets[player] if to >= JAM_SHARE * effective_stack(state, player) else to
+
     def _four_bet_bluff_ev(self, state: State, three_bettor: int) -> float:
-        """2.2배 4벳 블러프의 기대값(칩). 3벳한 사람의 4벳 폴드율을 모르면 -1."""
+        """4벳 블러프(_four_bet_to)의 기대값(칩). 3벳한 사람의 4벳 폴드율을 모르면 -1."""
         fold = self.four_bet_fold(self._names[three_bettor]) if self._names else None
         if fold is None:
             return -1
-        risk = 2.2 * max(state.bets) - state.bets[state.actor_index]
+        risk = self._four_bet_to(state) - state.bets[state.actor_index]
         return fold * state.total_pot_amount - (1 - fold) * risk
 
     def _fold_or_check(self, state: State) -> None:
@@ -1037,6 +1046,8 @@ class StyleBot:
             self._raise_to(state, amount)
 
         steal = pos == "SB" and raises == limpers == 0  # 앞이 모두 폴드해 BB 한 명만 남았다(블라인드 대 블라인드)
+        jammer = next((i for i, status in enumerate(state.statuses)  # 가장 크게 건 사람이 올인했다
+                       if raises and status and i != player and not state.stacks[i] and state.bets[i] == top_bet), None)
         if (s.savvy and raises == limpers == 0 and pos not in ("SB", "BB", "BTN/SB") and effective_bb <= LIMP_SHOVE_BB
                 and hand in PREMIUMS and self._chance(LIMP_TRAP * s.savvy)):
             state.check_or_call()  # 림프 셔브: 프리미엄으로 림프했다가 레이즈가 오면 올인한다(푸시폴드·리쉬브 레인지가 받는다)
@@ -1052,9 +1063,21 @@ class StyleBot:
                 state.check_or_call()  # 상대가 짧아서 푸시폴드다. 내가 더 깊으면 올인을 다시 하지 않고 콜만 한다.
             else:
                 raise_by(stack)
+        elif jammer is not None and effective_bb <= RESHOVE_BB:
+            # 얕은 스택의 올인(오픈 셔브·리쉬브·림프 셔브)을 받았다: 표 대신 팟 오즈로 받는다(_shove_call)
+            if hand in self._range("vs_4bet.raise") or self._shove_call(state, player, jammer, hand):
+                state.check_or_call()
+            else:
+                self._fold_or_check(state)
+        elif (raises == 1 and pos == "SB" and s.savvy and effective_bb <= LIMP_JAM_BB and hand in LIMP_JAM
+              and any(isinstance(op, CheckingOrCalling) and op.player_index == player for op in state.operations)):
+            raise_by(stack)  # 림프 셔브: 림프한 SB가 BB의 아이솔레이션 레이즈에 올인한다
         elif raises == 0:
             if hand in self._range("limpers.raise") and (limpers or pos == "BB"):
                 raise_by((open_size(state, self._depth) + limpers) * bb)  # 아이솔레이션
+            elif (steal and s.savvy and effective_bb <= LIMP_JAM_BB and hand in LIMP_JAM
+                  and self._chance(SB_LIMP_JAM * s.savvy)):
+                state.check_or_call()  # 림프 셔브: BB가 아이솔레이션 레이즈하면 올인한다
             elif not limpers and pos != "BB" and (hand in self._range("open", pos) or (
                     self._steal_wide(state, player) and hand in scale(self._range("open", pos), 1 + STEAL_WIDEN * s.savvy))):
                 raise_by(open_size(state, self._depth) * bb)
@@ -1130,7 +1153,7 @@ class StyleBot:
                     flat = scale(flat, 1 - VALUE_RESPECT * s.savvy)
             if hand in four_bet or (s.savvy and raisers[0] == player and not callers and hand in FOUR_BET_BLUFF
                                     and self._four_bet_bluff_ev(state, raisers[1]) > 0):
-                raise_by(2.2 * top_bet)
+                raise_by(self._four_bet_to(state))
             elif hand in flat and not (s.scared and top_bet > SCARED_RAISE * stack):
                 state.check_or_call()
             elif stack >= DEEP_BB * bb and hand in self._range("limp.call") and self._chance(s.deep_call):

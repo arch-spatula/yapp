@@ -714,6 +714,64 @@ class SavvyPostflopTest(unittest.TestCase):
         self.assertIn("CompletionBettingOrRaisingTo", moves)
 
 
+class ShortJamTest(unittest.TestCase):
+    """6인 100/200, 각자 3,200(16BB). 앞 4명이 폴드하고 SB(0번)·BB(1번)만 남는다."""
+
+    def blinds(self, sb_hand, bb_hand, actions):
+        state = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)([3200] * 6, 6)
+        for hole in [sb_hand, bb_hand, "2c3d", "4h5s", "7c2d", "8d3h"]:
+            state.deal_hole(hole)
+        for _ in range(4):
+            state.fold()
+        for action in actions:
+            state.check_or_call() if action == "c" else state.complete_bet_or_raise_to(int(action))
+        return state
+
+    def move(self, style, state, seed=0):
+        ops = len(state.operations)
+        StyleBot(style, random.Random(seed)).act(state)
+        return type(state.operations[ops]).__name__
+
+    def test_calls_reshove_after_open_by_pot_odds(self):
+        # SB가 2BB 오픈, BB 올인: AT·77은 콜(예전엔 QQ+·AK만), 96s는 폴드
+        self.assertEqual(self.move(TAG, self.blinds("AhTc", "KcJs", ["400", "3200"])), "CheckingOrCalling")
+        self.assertEqual(self.move(TAG, self.blinds("7s7d", "KcJs", ["400", "3200"])), "CheckingOrCalling")
+        self.assertEqual(self.move(TAG, self.blinds("9s6s", "KcJs", ["400", "3200"])), "Folding")
+
+    def test_open_shove_is_called_by_pot_odds(self):
+        # SB가 바로 올인: BB는 오픈 레인지가 아니라 올인 레인지 상대 에퀴티로 받는다(예전엔 96s도 콜했다)
+        self.assertEqual(self.move(TAG, self.blinds("2s2d", "AhTc", ["3200"])), "CheckingOrCalling")
+        self.assertEqual(self.move(TAG, self.blinds("2s2d", "9s6s", ["3200"])), "Folding")
+
+    def test_sb_limp_shove(self):
+        # 숙련된 SB는 림프 셔브 레인지로 가끔 림프하고, BB의 아이솔레이션 레이즈에 올인한다
+        moves = {self.move(BALANCED_REG, self.blinds("Ah5c", "KcJs", []), seed) for seed in range(30)}
+        self.assertIn("CheckingOrCalling", moves)
+        state = self.blinds("Ah5c", "KcJs", ["c", "600"])
+        self.move(BALANCED_REG, state)
+        self.assertEqual(state.stacks[0], 0)
+        # 림프 셔브 레인지 밖(T4o)은 림프한 뒤 아이솔레이션에 올인하지 않는다
+        state = self.blinds("Th4c", "KcJs", ["c", "600"])
+        self.move(BALANCED_REG, state)
+        self.assertGreater(state.stacks[0], 0)
+
+
+class FourBetShoveTest(unittest.TestCase):
+    def four_bet(self, chips):
+        # 6인: 3번(봇, KK)이 440 오픈, 4번이 1,320 3벳, 나머지 폴드 → 봇의 4벳 크기
+        state = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)([chips] * 6, 6)
+        for hole in ["2c3d", "4h5s", "7c2d", "KsKd", "Qc3h", "8d3h"]:
+            state.deal_hole(hole)
+        for action in ["f", "440", "1320", "f", "f", "f"]:
+            state.fold() if action == "f" else state.complete_bet_or_raise_to(int(action))
+        StyleBot(TAG, random.Random(0)).act(state)
+        return state.bets[3]
+
+    def test_shoves_when_four_bet_commits_the_stack(self):
+        self.assertEqual(self.four_bet(5000), 5000)  # 25BB: 2.2배(2,904)가 스택의 40%를 넘어 올인
+        self.assertAlmostEqual(self.four_bet(20000), 2904, delta=100)  # 100BB: 2.2배
+
+
 class PostflopResponseTest(unittest.TestCase):
     """헤즈업 flop_state에서 1번(버튼)이 프리플랍 레이저, 0번(BB)이 플랍에서 먼저 행동한다."""
 

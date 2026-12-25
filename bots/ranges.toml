@@ -125,6 +125,12 @@ call = "JJ, AQs"
 [overcall]
 call = "22+, A2s+, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s, 65s"
 
+# SB 림프 셔브(숙련된 성향, 가정값): 앞이 모두 폴드한 SB가 푸시폴드보다 깊고 bots/styles.py의 LIMP_JAM_BB 이하일 때
+# 이 핸드로 SB_LIMP_JAM 확률만큼 오픈 대신 림프하고, BB가 아이솔레이션 레이즈하면 올인한다. 트랩(프리미엄)과 올인에 강한
+# 핸드(A-x, 페어, 브로드웨이 수딧)를 섞어 BB가 SB 림프를 마음대로 공격하지 못하게 한다.
+[limp_shove]
+sb = "22+, A2s+, A8o+, A5o-A4o, KTs+, KQo, QJs"
+
 # 유효스택 25BB 이하에서 오픈 하나를 받았을 때 바로 올인(리쉬브)하는 레인지. 키는 오픈한 자리 묶음이다.
 [reshove]
 EP = "88+, AJs+, AQo+, KQs"

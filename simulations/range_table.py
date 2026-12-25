@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from bots.ranges import GRID, ORDER, RANGES, RANKS, chen, combos, parse, scale, vs_3bet_key
-from bots.styles import (BALANCED_REG, BASE_STYLES, DEPTHS, FISH, GLASS_CANNON, LAG, MANIAC, NIT, OPENER_GROUP, PUSH,
+from bots.styles import (BALANCED_REG, BASE_STYLES, DEPTHS, FISH, GLASS_CANNON, LAG, MANIAC, NIT, LIMP_JAM, OPENER_GROUP, PUSH, RESHOVE_BB, SB_LIMP_JAM,
                          SEATS_FROM_BUTTON, SQUEEZE_PER_CALLER, STATION, TAG, TIGHT_PASSIVE, TRAITS, WHALE, Style,
                          combine, depth_label, stack_depth, style_range, vs_open_key)
 from simulations.board import CATEGORIES, advantage, analyze, combo_class, is_combo, parse_board, texture
@@ -693,6 +693,33 @@ def call_ev(hand: str, t: Table, actor: Seat, main: Responder) -> float:
     return equity_vs(hand, main.range) * realize * (t.pot + to_call) - to_call
 
 
+def jam_range(t: Table, last: Seat, k: int, by_name: dict, depth: str) -> frozenset:
+    """k번째 레이즈로 올인한 last의 레인지. 오픈 올인은 푸시 레인지, 얕은 스택의 3벳 올인은 3벳에 리쉬브 레인지를 더한다
+    (split_shoves가 오픈할 때 받는다고 본 레인지와 같다). 읽음으로 넓히거나 좁힌다."""
+    if k == 1 and last.key == "SB" and t.called.get(last.name) == 0:
+        return LIMP_JAM  # 림프 셔브
+    if k == 0:
+        steal = last.key == "SB" and all(s.name in t.folded for s in t.seats if s.index < last.index)
+        hands = parse(RANGES["short"]["push_sb" if steal else "push"])
+    else:
+        value, bluff, _ = node_sets(last, t.raisers[:k], 0, by_name)
+        hands = value | bluff
+        if k == 1 and t.total[last.name] <= RESHOVE_BB:
+            opener = by_name[t.raisers[0]].key
+            group = OPENER_GROUP[opener] if OPENER_GROUP.get(opener) in ("EP", "MP") else "LATE"
+            hands |= parse(RANGES["reshove"][group])
+    return scale(hands, read_width(last, k, t.raisers[:k], by_name, depth, "raise"))
+
+
+def jam_price(t: Table, actor: Seat) -> float:
+    """올인을 콜하는 가격: 콜 금액 ÷ 콜한 뒤 팟. 내 스택보다 큰 올인은 내가 맞출 수 있는 만큼만 센다."""
+    top = max(t.bets.values())
+    matched = min(top, t.total[actor.name])
+    to_call = matched - t.bets[actor.name]
+    pot = t.pot - sum(max(0.0, b - matched) for b in t.bets.values())
+    return to_call / (pot + to_call) if to_call > 0 else 0.0
+
+
 def weakest(hands) -> frozenset:
     """Chen 점수가 가장 낮은 핸드들(레인지의 경계)."""
     if not hands:
@@ -859,8 +886,20 @@ def strategy_for(t: Table, actor: Seat, depth: str, ante_f: float):
                       if raise_option else (frozenset(), {}))
         if shove_band(t, actor, depth) and raise_option and raise_option["token"] == "r":
             strategy = split_shoves(t, actor, depth, strategy, raise_option, ante_f, notes, details)
+            if actor.key == "SB":  # 림프 셔브: 일부를 림프로 돌리고, BB가 아이솔레이션 레이즈하면 올인한다
+                strategy = {h: (f[0] * (1 - SB_LIMP_JAM), SB_LIMP_JAM, *f[2:]) if h in LIMP_JAM else f
+                            for h, f in strategy.items()}
+                notes.append(f"림프 셔브 {100 * SB_LIMP_JAM:.0f}%")
+                details.append(f"림프 셔브: 림프 셔브 레인지는 {100 * SB_LIMP_JAM:.0f}%를 림프하고, BB가 아이솔레이션 레이즈하면 "
+                               "올인한다(트랩과 올인에 강한 핸드를 섞어 SB 림프를 보호한다)")
             return strategy, bluff, evs, notes, details, "오픈 · 셔브 구간"
         return strategy, bluff, evs, notes, details, "오픈"
+
+    if (level == 1 and actor.key == "SB" and t.called.get(actor.name) == 0 and not facing_jam and raise_option
+            and shove_band(t, actor, depth)):
+        jam = (1.0, 0.0, 1.0) if raise_option["token"] == "r" else (1.0, 0.0)
+        return ({h: jam for h in LIMP_JAM}, frozenset(), {}, notes,
+                ["림프 셔브: 림프한 SB는 BB의 아이솔레이션 레이즈에 림프 셔브 레인지로 올인한다"], "림프 셔브")
 
     # 레이즈를 받았다. 밸류·콜은 기준 표에서, 넓게 공격하는 상대에게는 넓게 받는다.
     _, name, _ = node(actor, t.raisers, len(t.callers), by_name)
@@ -877,12 +916,18 @@ def strategy_for(t: Table, actor: Seat, depth: str, ante_f: float):
         value = scale(value, call_f)
     notes.append(f"{last.name}({last.read.label}) 상대: 콜 ×{call_f:.2f}")
     details.append(f"{last.name}({last.read.label})의 레이즈 폭이 기준의 {width:.2f}배 → 콜 ×{call_f:.2f}")
-    if raise_option is None or facing_jam:  # 올인을 받으면 다시 올릴 수 없다: 밸류는 콜
+    if facing_jam:  # 올인을 받으면 다시 올릴 수 없다: 올인한 레인지 상대 에퀴티가 팟 오즈 이상이면 콜
+        shove = jam_range(t, last, k, by_name, depth)
+        price = jam_price(t, actor)
+        call = frozenset(h for h in GRID_HANDS if equity_vs(h, shove) >= price)
+        if t.payouts:
+            call = scale(call, icm_note(t, actor, last, shove, notes, details))
+        details.append(f"올인을 받아 다시 올릴 수 없습니다: {last.name}의 올인 레인지 상대 에퀴티가 팟 오즈 {100 * price:.0f}% "
+                       "이상이면 콜, 나머지는 폴드")
+        return {h: (0.0, 1.0) for h in call}, frozenset(), {}, notes, details, name + " · 올인"
+    if raise_option is None:  # 다시 올릴 칩이 없다: 밸류는 콜
         call = value | (call if level >= 3 else frozenset())
-        if t.payouts and facing_jam:
-            shove_value, shove_bluff, _ = node_sets(last, t.raisers[:k], 0, by_name)
-            call = scale(call, icm_note(t, actor, last, shove_value | shove_bluff, notes, details))
-        details.append("올인을 받아 다시 올릴 수 없습니다: 밸류는 콜, 나머지는 폴드")
+        details.append("다시 올릴 수 없습니다: 밸류는 콜, 나머지는 폴드")
         return {h: (0.0, 1.0) for h in call}, frozenset(), {}, notes, details, name + " · 올인"
 
     strategy = mix(value, call - value)
@@ -951,7 +996,8 @@ def line_ranges(seats: list[Seat], ante: str, line: list[str], depth_of, sizing:
         ante_total = t.pot - sum(t.bets.values())
         strategy = strategy_for(t, actor, depth, ante_factor(ante_total) if len(t.raisers) <= 1 else 1.0)[0]
         part = 0 if token[0] in "ra" else 1  # r2처럼 직접 넣은 레이즈도 레이즈
-        if not t.raisers and token == "c" and actor.key != "BB":  # 림프는 모델에 없으니 림프 레인지로 본다
+        if not t.raisers and token == "c" and actor.key != "BB" and not any(f[1] for f in strategy.values()):
+            # 모델에 림프가 없으면(림프 셔브 밖) 림프 레인지로 본다
             freq = {h: 1.0 for h in parse(RANGES["limp"]["call"])}
         else:
             freq = {h: f[part] * (f[2] if token == "a" else 1 - f[2]) if part == 0 and len(f) > 2 else f[part]
