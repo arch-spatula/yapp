@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 
-from pokerkit import (AntePosting, BlindOrStraddlePosting, BoardDealing, CheckingOrCalling, CompletionBettingOrRaisingTo,
+from pokerkit import (AntePosting, BlindOrStraddlePosting, BoardDealing, Card, CheckingOrCalling, CompletionBettingOrRaisingTo,
                       Folding, HoleCardsShowingOrMucking, Label, StandardHighHand, State)
 
 from bots.blind_equity import combos_of
@@ -104,6 +104,23 @@ TRAP_RESPECT = 0.5  # 체크레이즈 많은 상대에게는 블러프를 이만
 BLUFFER_SHOWN, BLUFFER_AT = 2, 0.5  # 쇼다운에 공개된 리버 벳이 이만큼 이상이고 에어(hand_strength 0)가 이 비율 이상이면 블러퍼(페어로 받는다)
 HONEST_SHOWN = 3  # 공개된 리버 벳이 이만큼 이상인데 에어가 한 번도 없으면 정직(큰 리버 벳에 탑페어도 접는다)
 POLAR_SHOWN = 2  # 공개된 리버 오버벳이 이만큼 이상이고 에어와 투페어 이상이 각각 있으면 폴라 사이즈(오버벳을 페어로 받는다)
+# 3벳 크기(가정값). 표준 3벳은 봇이 치는 크기(오픈 × (3 + 오픈과 3벳 사이 콜러 수))다. 숙련된 성향은 표준보다 큰 3벳을 받으면
+# 콜 가격이 비싸서 콜 레인지를 (표준 ÷ 실제)배로 좁힌다. 상대별로 표준의 BIG_3BET배 이상인 큰 3벳을 따로 관찰한다:
+# 오프너로 큰 3벳을 받았을 때 접은 비율(BIG_3BET_SEEN번부터), 공개된 큰 3벳 핸드가 밸류(THREE_BET_VALUE)였는지,
+# 3벳한 뒤 4벳을 받았을 때 접은 비율. 큰 3벳에 자주 접는 상대에게는 모든 3벳을, 큰 3벳에도 따라오는 상대에게는 밸류 3벳만
+# BIG_3BET_SIZE배로 친다. 큰 3벳이 늘 밸류였던 상대의 큰 3벳에는 콜을 VALUE_RESPECT(× savvy)만큼 더 좁히고, 큰 3벳으로
+# 블러프를 보여준 상대에게는 가격으로 좁히지 않는다. 오프너는 3벳한 사람이 4벳에 접을 확률로 FOUR_BET_BLUFF 핸드의
+# 4벳 블러프 기대값(폴드 확률 × 팟 - 콜·5벳 확률 × 더 넣는 칩, 콜당했을 때의 에쿼티는 셈하지 않는다)이 0보다 크면 4벳한다.
+BIG_3BET = 1.2
+BIG_3BET_SIZE = 4.5
+BIG_3BET_SEEN, BIG_FOLD_AT, BIG_CALL_AT = 3, 0.7, 0.4  # 큰 3벳에 이 비율 이상 접으면 과폴드, 이하면 따라온다
+THREE_BET_VALUE = parse("TT+, AQs+, AQo+")
+VALUE_SHOWN = 2  # 공개된 큰 3벳이 이만큼 이상이고 모두 밸류면 '큰 3벳은 밸류'
+VALUE_RESPECT = 0.4
+FOUR_BET_BLUFF = parse("A5s, QJs")
+FOUR_BET_SEEN, FOUR_BET_PRIOR, FOUR_BET_WEIGHT = 2, 0.5, 3  # 4벳 폴드율 = (폴드 + 사전값 × 무게) / (받은 4벳 + 무게)
+TAG_FOLD_BIG_3BET, TAG_CALL_BIG_3BET = "큰 3벳에 폴드", "큰 3벳에 콜"
+TAG_BIG_3BET_VALUE, TAG_BIG_3BET_BLUFF = "큰 3벳은 밸류", "큰 3벳에 블러프"
 SB_FLAT_TO_3BET = 0.3  # SB에서 앞에 콜러 없이 오픈을 받으면 3벳 아니면 폴드: 콜하던 핸드 중 강한 이만큼(콤보)을 3벳으로 올린다
 # 턴·리버에서 팟의 이만큼 이상 벳을 받으면 약한 페어는 접는다(봇의 턴·리버 벳은 밸류 위주다). 턴에서는 call_down 확률로 버틴다.
 # 2/3 팟 벳이 칩 단위로 반올림돼 조금 작아져도 큰 벳으로 본다
@@ -504,6 +521,13 @@ RANGE_SCALES = {
 
 DEPTHS = RANGES["depth"]  # 유효스택 구간(깊은 쪽부터)
 PUSH = "push"  # 성향의 push_bb 이하 푸시폴드 구간
+ANTE_OPEN_BB = 2.2  # 앤티가 있으면 오픈(아이솔레이션 포함)을 이 BB보다 크게 하지 않는다. MTT 레귤러는 앤티가 생기면 오픈을 줄인다(가정값)
+
+
+def open_size(state: State, depth: str) -> float:
+    """오픈 크기(BB): 유효스택 구간의 open_bb, 앤티가 있으면 ANTE_OPEN_BB 이하."""
+    size = DEPTHS[depth]["open_bb"]
+    return min(size, ANTE_OPEN_BB) if any(state.antes) else size
 DEPTH_SCALES = {"open_scale": "open", "limp_scale": "open", "call_scale": "call", "raise_scale": "raise"}
 
 
@@ -521,13 +545,6 @@ def effective_stack(state: State, player: int) -> int:
     raised = [i for i in others if state.bets[i] >= level] if level else []
     return min(total(player), max(total(i) for i in raised or others))
 
-ANTE_OPEN_BB = 2.2  # 앤티가 있으면 오픈(아이솔레이션 포함)을 이 BB보다 크게 하지 않는다. MTT 레귤러는 앤티가 생기면 오픈을 줄인다(가정값)
-
-
-def open_size(state: State, depth: str) -> float:
-    """오픈 크기(BB): 유효스택 구간의 open_bb, 앤티가 있으면 ANTE_OPEN_BB 이하."""
-    size = DEPTHS[depth]["open_bb"]
-    return min(size, ANTE_OPEN_BB) if any(state.antes) else size
 
 def stack_depth(style: Style, effective_bb: float) -> str:
     """유효스택(BB)이 속한 구간 이름: 'deep', 'mid', 'short', 'push'."""
@@ -615,6 +632,29 @@ def _preflop_actions(state: State) -> tuple[int, int, int, int, list[int]]:
     return raises, limpers, callers, full, raisers
 
 
+def preflop_raises(state: State) -> tuple[list[tuple[int, int, int]], int]:
+    """프리플랍 풀 레이즈의 (작업 순번, 플레이어, 레이즈 금액) 순서와 오픈과 3벳 사이의 콜 수. 짧은 올인은 레이즈로 세지 않는다."""
+    raises, between = [], 0
+    level = increment = max(state.blinds_or_straddles)
+    for k, operation in enumerate(state.operations):
+        if isinstance(operation, BoardDealing):
+            break
+        if isinstance(operation, CompletionBettingOrRaisingTo):
+            if operation.amount - level >= increment:
+                increment = operation.amount - level
+                raises.append((k, operation.player_index, operation.amount))
+            level = max(level, operation.amount)
+        elif isinstance(operation, CheckingOrCalling) and len(raises) == 1:
+            between += 1
+    return raises, between
+
+
+def three_bet_ratio(state: State) -> float:
+    """3벳이 표준 크기(BIG_3BET 설명)의 몇 배인가."""
+    raises, between = preflop_raises(state)
+    return raises[1][2] / (raises[0][2] * (3 + between))
+
+
 def _lone_shover(state: State) -> int | None:
     """프리플랍에서 한 명만 베팅했고 그게 올인이며 아직 아무도 콜하지 않았으면 그 플레이어(짧은 올인 포함)."""
     bets = [k for k, op in enumerate(state.operations) if isinstance(op, CompletionBettingOrRaisingTo)]
@@ -649,8 +689,12 @@ def hand_notes(state: State) -> dict:
     check_raise: 포스트플랍에서 체크한 뒤 같은 스트리트에서 벳을 받은 (플레이어, 체크레이즈했는가)
     river_bets: 리버의 마지막 벳·레이즈 {플레이어: 벳 전 팟 이상(오버벳)인가}
     shown: 쇼다운에서 공개한 카드 {플레이어: ['As', 'Kd']}
+    vs_big_3bet: 오프너가 큰 3벳(BIG_3BET)을 받고 행동한 (오프너, 접었는가)
+    big_3bet_shown: 큰 3벳한 사람이 쇼다운에서 공개한 (플레이어, 밸류(THREE_BET_VALUE)였는가)
+    vs_4bet: 3벳한 사람이 4벳을 받고 행동한 (플레이어, 접었는가)
     """
-    notes = {"faced": [], "vpip": set(), "check_raise": [], "river_bets": {}, "shown": {}}
+    notes = {"faced": [], "vpip": set(), "check_raise": [], "river_bets": {}, "shown": {}, "vs_big_3bet": [],
+             "big_3bet_shown": [], "vs_4bet": []}
     bets, pot, street, checked = {}, 0, 0, set()
     for op in state.operations:
         if isinstance(op, BoardDealing):
@@ -684,6 +728,25 @@ def hand_notes(state: State) -> dict:
             elif isinstance(op, CheckingOrCalling):
                 pot += op.amount
                 bets[i] = bets.get(i, 0) + op.amount
+
+    def reply(start, player):  # start번 작업 뒤 player의 첫 프리플랍 행동이 폴드인가(행동하지 않았으면 None)
+        for op in state.operations[start + 1:]:
+            if isinstance(op, BoardDealing):
+                return None
+            if isinstance(op, (Folding, CheckingOrCalling, CompletionBettingOrRaisingTo)) and op.player_index == player:
+                return isinstance(op, Folding)
+        return None
+    raises, _ = preflop_raises(state)
+    if len(raises) >= 2:
+        (_, opener, _), (at, three, _) = raises[:2]
+        if three_bet_ratio(state) >= BIG_3BET:
+            if reply(at, opener) is not None:
+                notes["vs_big_3bet"].append((opener, reply(at, opener)))
+            if three in notes["shown"]:
+                shown = Card.parse("".join(notes["shown"][three]))  # 끝난 판은 홀 카드가 비어 있어 공개된 카드로 센다
+                notes["big_3bet_shown"].append((three, hand_class(shown) in THREE_BET_VALUE))
+        if len(raises) >= 3 and reply(raises[2][0], three) is not None:
+            notes["vs_4bet"].append((three, reply(raises[2][0], three)))
     return notes
 
 
@@ -726,7 +789,8 @@ class StyleBot:
         return TAG_OVERFOLD if rate >= OVERFOLD_AT else TAG_STATION if rate <= STATION_AT else None
 
     def tags(self, name: str) -> set[str]:
-        """관찰한 상대의 모든 태그(1단계 tag와 2단계 TAG_TIGHT·TAG_CHECK_RAISER·TAG_BLUFFER·TAG_HONEST·TAG_POLAR)."""
+        """관찰한 상대의 모든 태그(1단계 tag와 2단계 TAG_TIGHT·TAG_CHECK_RAISER·TAG_BLUFFER·TAG_HONEST·TAG_POLAR,
+        3벳 크기의 TAG_FOLD_BIG_3BET·TAG_CALL_BIG_3BET·TAG_BIG_3BET_VALUE·TAG_BIG_3BET_BLUFF)."""
         n = self.notes.get(name, Counter())
         found = {self.tag(name)} - {None}
         if n["hands"] >= TIGHT_HANDS and n["vpip"] <= TIGHT_VPIP * n["hands"]:
@@ -739,7 +803,24 @@ class StyleBot:
             found.add(TAG_HONEST)
         if n["big_shown"] >= POLAR_SHOWN and n["big_air"] and n["big_value"]:
             found.add(TAG_POLAR)
+        if n["3b_big"] >= BIG_3BET_SEEN:
+            rate = n["3b_big_fold"] / n["3b_big"]
+            if rate >= BIG_FOLD_AT:
+                found.add(TAG_FOLD_BIG_3BET)
+            elif rate <= BIG_CALL_AT:
+                found.add(TAG_CALL_BIG_3BET)
+        if n["3b_big_shown"] > n["3b_big_value"]:
+            found.add(TAG_BIG_3BET_BLUFF)
+        elif n["3b_big_shown"] >= VALUE_SHOWN:
+            found.add(TAG_BIG_3BET_VALUE)
         return found
+
+    def four_bet_fold(self, name: str) -> float | None:
+        """상대가 3벳한 뒤 4벳을 받았을 때 접을 확률(사전값을 섞는다). 본 적이 FOUR_BET_SEEN번보다 적으면 None."""
+        n = self.notes.get(name, Counter())
+        if n["4b_faced"] < FOUR_BET_SEEN:
+            return None
+        return (n["4b_fold"] + FOUR_BET_PRIOR * FOUR_BET_WEIGHT) / (n["4b_faced"] + FOUR_BET_WEIGHT)
 
     @property
     def playing(self) -> Style:
@@ -778,6 +859,18 @@ class StyleBot:
                         note["big_shown"] += 1
                         note["big_air"] += strength == 0
                         note["big_value"] += strength >= 2
+            for i, folded in notes["vs_big_3bet"]:
+                note = self.notes[self._names[i]]
+                note["3b_big"] += 1
+                note["3b_big_fold"] += folded
+            for i, value in notes["big_3bet_shown"]:
+                note = self.notes[self._names[i]]
+                note["3b_big_shown"] += 1
+                note["3b_big_value"] += value
+            for i, folded in notes["vs_4bet"]:
+                note = self.notes[self._names[i]]
+                note["4b_faced"] += 1
+                note["4b_fold"] += folded
         if self.tilt_hands:
             self.tilt_hands -= 1
         if self.style.tilt and self._seat is not None:
@@ -851,6 +944,14 @@ class StyleBot:
         if self.playing.min_raise and amount < high:
             amount = low
         state.complete_bet_or_raise_to(min(max(amount, low), high))
+
+    def _four_bet_bluff_ev(self, state: State, three_bettor: int) -> float:
+        """2.2배 4벳 블러프의 기대값(칩). 3벳한 사람의 4벳 폴드율을 모르면 -1."""
+        fold = self.four_bet_fold(self._names[three_bettor]) if self._names else None
+        if fold is None:
+            return -1
+        risk = 2.2 * max(state.bets) - state.bets[state.actor_index]
+        return fold * state.total_pot_amount - (1 - fold) * risk
 
     def _fold_or_check(self, state: State) -> None:
         if state.can_fold():
@@ -990,7 +1091,10 @@ class StyleBot:
                     hand in three_bet or polar or (not callers and hand in self._range("reshove", squeeze))):
                 raise_by(stack)  # 리쉬브·스퀴즈 올인: 얕은 스택에서는 3벳·폴드 대신 바로 올인한다
             elif hand in three_bet or polar:
-                raise_by((3 + callers) * top_bet)  # 콜러가 없으면 3배
+                # 콜러가 없으면 3배. 큰 3벳에 자주 접는 오프너에게는 모두, 큰 3벳에도 따라오는 오프너에게는 밸류만 크게 친다
+                marks = self.tags(self._names[raisers[0]]) if s.savvy and self._names else set()
+                big = TAG_FOLD_BIG_3BET in marks or (TAG_CALL_BIG_3BET in marks and hand in THREE_BET_VALUE)
+                raise_by(((BIG_3BET_SIZE if big else 3) + callers) * top_bet)
             elif (s.scared and top_bet > SCARED_RAISE * stack) or three_bet_or_fold:
                 self._fold_or_check(state)
             elif hand in (self._blind_call(state, pos, group, opener, callers) if pos in ("SB", "BB")
@@ -1017,7 +1121,15 @@ class StyleBot:
                 flat = flat | self._range("overcall.call")  # 3벳에 콜러가 있다: 팟오즈·임플라이드 오즈로 오버콜
             if s.savvy and self._names and TAG_TIGHT in self.tags(self._names[raisers[1]]):
                 flat = scale(flat, 1 - TIGHT_RESPECT * s.savvy)  # 타이트한 사람의 3벳은 강하다
-            if hand in four_bet:
+            if s.savvy:  # 큰 3벳은 콜 가격이 비싸다. 3벳한 사람의 큰 3벳 성향을 봤으면 반영한다(BIG_3BET 설명)
+                ratio = three_bet_ratio(state)
+                marks = self.tags(self._names[raisers[1]]) if self._names and ratio >= BIG_3BET else set()
+                if TAG_BIG_3BET_BLUFF not in marks:
+                    flat = scale(flat, min(1, 1 / ratio))
+                if TAG_BIG_3BET_VALUE in marks:
+                    flat = scale(flat, 1 - VALUE_RESPECT * s.savvy)
+            if hand in four_bet or (s.savvy and raisers[0] == player and not callers and hand in FOUR_BET_BLUFF
+                                    and self._four_bet_bluff_ev(state, raisers[1]) > 0):
                 raise_by(2.2 * top_bet)
             elif hand in flat and not (s.scared and top_bet > SCARED_RAISE * stack):
                 state.check_or_call()

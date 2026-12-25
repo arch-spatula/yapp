@@ -889,18 +889,91 @@ class OpponentReadStage2Test(unittest.TestCase):
             "honest": {styles.TAG_HONEST}, "polar": {styles.TAG_POLAR}})
 
     def preflop_bot(self, holes, actions, notes):
+        return self.preflop_move(holes, actions, notes)[0]
+
+    def preflop_move(self, holes, actions, notes):
+        """9인 100/200에서 actions('f' 폴드, 'c' 콜, 숫자 레이즈)대로 진행한 뒤 다음 자리의 TAG 봇이 행동한다. (행동 이름, 금액)."""
         from collections import Counter
         state = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)([20000] * 9, 9)
         for hole in holes:
             state.deal_hole(hole)
         for action in actions:
-            state.fold() if action == "f" else state.complete_bet_or_raise_to(int(action))
+            state.fold() if action == "f" else state.check_or_call() if action == "c" else state.complete_bet_or_raise_to(int(action))
         bot = StyleBot(TAG, random.Random(0))
         bot.hand_start([f"p{i}" for i in range(9)], state)
         bot.notes = {name: Counter(note) for name, note in notes.items()}
         before = len(state.operations)
         bot.act(state)
-        return type(state.operations[before]).__name__
+        op = state.operations[before]
+        return type(op).__name__, getattr(op, "amount", None)
+
+    # 3벳 크기: UTG(p2)가 500으로 오픈하고 버튼(p8)이 3벳한다. 표준 3벳은 1,500(3배)이다
+    THREE_BET_HOLES = ["2c3d", "4h5s", "{}", "Qc3h", "Jd4c", "Th2s", "9c3s", "6d2h", "{}"]
+
+    def three_bet_spot(self, opener, button, three_bet, notes=None):
+        holes = [h.format(opener if i == 2 else button) for i, h in enumerate(self.THREE_BET_HOLES)]
+        return self.preflop_move(holes, ["500"] + ["f"] * 5 + [str(three_bet), "f", "f"], notes or {})
+
+    def test_three_bet_price_narrows_calls(self):
+        # 오프너의 JTs는 3배 3벳에는 콜하지만 5배 3벳에는 접는다(콜 가격이 비싸다). JJ는 5배에도 콜한다
+        self.assertEqual(self.three_bet_spot("JhTh", "7s7h", 1500)[0], "CheckingOrCalling")
+        self.assertEqual(self.three_bet_spot("JhTh", "7s7h", 2500)[0], "Folding")
+        self.assertEqual(self.three_bet_spot("JhJs", "7s7h", 2500)[0], "CheckingOrCalling")
+
+    def test_reads_big_three_bet_sizing(self):
+        # 1.5배 큰 3벳(2,250): 보통은 KQs로 콜하고 JTs는 접는다. 큰 3벳이 늘 밸류였던 상대에게는 KQs도 접고,
+        # 큰 3벳으로 블러프를 보여준 상대에게는 가격으로 좁히지 않아 JTs로도 콜한다
+        value = {"p8": {"3b_big_shown": 2, "3b_big_value": 2}}
+        bluff = {"p8": {"3b_big_shown": 1, "3b_big_value": 0}}
+        self.assertEqual(self.three_bet_spot("KhQh", "7s7h", 2250)[0], "CheckingOrCalling")
+        self.assertEqual(self.three_bet_spot("JhTh", "7s7h", 2250)[0], "Folding")
+        self.assertEqual(self.three_bet_spot("KhQh", "7s7h", 2250, value)[0], "Folding")
+        self.assertEqual(self.three_bet_spot("JhTh", "7s7h", 2250, bluff)[0], "CheckingOrCalling")
+
+    def test_bluff_four_bet_when_three_bettor_folds(self):
+        # 오프너의 QJs: 보통은 3벳에 콜. 3벳한 사람이 4벳에 자주 접었으면(기대값 > 0) 4벳 블러프한다
+        self.assertEqual(self.three_bet_spot("QhJh", "7s7h", 1500)[0], "CheckingOrCalling")
+        folds = {"p8": {"4b_faced": 4, "4b_fold": 4}}
+        self.assertEqual(self.three_bet_spot("QhJh", "7s7h", 1500, folds)[0], "CompletionBettingOrRaisingTo")
+        calls = {"p8": {"4b_faced": 4, "4b_fold": 0}}
+        self.assertEqual(self.three_bet_spot("QhJh", "7s7h", 1500, calls)[0], "CheckingOrCalling")
+
+    def test_three_bet_size_exploits_opener(self):
+        # 버튼(p8)이 UTG 오픈에 3벳: 보통 3배(1,500). 큰 3벳에 자주 접는 오프너에게는 QQ·KQs 모두 4.5배(2,250이 칩 단위로 2,200),
+        # 큰 3벳에도 따라오는 오프너에게는 밸류(QQ)만 크게 친다
+        folder = {"p2": {"3b_big": 4, "3b_big_fold": 4}}
+        caller = {"p2": {"3b_big": 4, "3b_big_fold": 0}}
+        spot = ["500"] + ["f"] * 5
+
+        def size(hand, notes):
+            holes = [h.format("7s7h" if i == 2 else hand) for i, h in enumerate(self.THREE_BET_HOLES)]
+            return self.preflop_move(holes, spot, notes)[1]
+        self.assertEqual((size("QhQs", {}), size("KhQh", {})), (1500, 1500))
+        self.assertEqual((size("QhQs", folder), size("KhQh", folder)), (2200, 2200))
+        self.assertEqual((size("QhQs", caller), size("KhQh", caller)), (2200, 1500))
+
+    def test_three_bet_notes(self):
+        # UTG(p2) 오픈 500, 버튼(p8) 올인 3벳(큰 3벳), UTG 콜, 쇼다운에 버튼의 AKs 공개 → 큰 3벳을 받고 콜, 큰 3벳 밸류 공개.
+        # 같은 3벳에 UTG가 4벳하고 버튼이 접으면 → 큰 3벳에 폴드 아님, 4벳에 폴드
+        def play(actions):
+            state = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)([20000] * 9, 9)
+            for hole in ["2c3d", "4h5s", "7s7h", "Qc3h", "Jd4c", "Th2s", "9c3s", "6d2h", "AhKh"]:
+                state.deal_hole(hole)
+            for action in actions:
+                state.fold() if action == "f" else state.check_or_call() if action == "c" else state.complete_bet_or_raise_to(int(action))
+            while state.can_deal_board():
+                state.deal_board({0: "2s8d9d", 3: "Jc", 4: "Qd"}[len(list(state.get_board_cards(0)))])
+            return state
+        shown = play(["500"] + ["f"] * 5 + ["20000", "f", "f", "c"])
+        notes = styles.hand_notes(shown)
+        self.assertEqual((notes["vs_big_3bet"], notes["big_3bet_shown"], notes["vs_4bet"]), ([(2, False)], [(8, True)], []))
+        bot = StyleBot(TAG, random.Random(0))
+        bot.hand_start([f"p{i}" for i in range(9)], shown)
+        bot.hand_over(shown)
+        self.assertEqual((bot.notes["p2"]["3b_big"], bot.notes["p8"]["3b_big_value"]), (1, 1))
+        four = play(["500"] + ["f"] * 5 + ["2250", "f", "f", "5000", "f"])
+        notes = styles.hand_notes(four)
+        self.assertEqual((notes["vs_big_3bet"], notes["vs_4bet"]), ([(2, False)], [(8, True)]))
 
     def test_steals_wider_against_tight_blinds(self):
         # 버튼(8번) TAG의 87o는 오픈 레인지 밖이지만 두 블라인드가 모두 타이트하면 스틸한다
