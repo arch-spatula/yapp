@@ -423,7 +423,7 @@ class RangeViewTest(unittest.TestCase):
         self.assertEqual(range_view("game=daily")["game"], "")  # 브랜드를 고르지 않으면 게임도 없다
         listed = range_view("")["brands"]
         self.assertEqual([b["label"] for b in listed if b.get("planned")],
-                         [f"{n} (예정)" for n in ["파이널 나인", "미믹", "야자수", "러너펍", "잭펍", "치즈펍"]])
+                         [f"{n} (예정)" for n in ["미믹", "야자수", "러너펍", "잭펍", "치즈펍"]])
         brands = {b["name"]: b for b in listed if not b.get("planned")}
         self.assertEqual(brands["headsup"]["label"], "헤즈업")
         games = {g["name"]: g for g in brands["headsup"]["games"]}
@@ -467,6 +467,27 @@ class RangeViewTest(unittest.TestCase):
         self.assertIsNone(range_view("size=6")["icm"])  # 매장 게임을 고르지 않으면 ICM 없음
         daily = range_view("brand=headsup&game=double_daily&entries=20")["icm"]["payouts"]
         self.assertEqual(daily, [3.6923, 3.6923])  # 데일리(1.8462매)의 2배를 1·2등이 하나씩
+
+    def test_small_blind(self):
+        self.assertEqual(range_view("ante=none")["sb"], 0.5)  # 기본은 BB의 절반
+        data = range_view("ante=none&sb=1")  # 10/10처럼 SB가 BB와 같다
+        self.assertEqual((data["sb"], data["pot"]), (1.0, 2.0))
+        self.assertEqual(next(s["bet"] for s in data["seats"] if s["name"] == "SB"), 1.0)
+        self.assertEqual(range_view("ante=none&sb=1&size=2")["pot"], 2.0)  # 헤즈업도 버튼·SB가 1BB
+        self.assertEqual(range_view("sb=5")["sb"], 1.0)  # BB보다 클 수 없다
+        # 죽은 칩이 많을수록 오픈이 넓어진다
+        self.assertGreater(range_view("ante=none&sb=1")["raise_pct"], range_view("ante=none")["raise_pct"])
+
+    def test_final_nine(self):
+        data = range_view("brand=finalnine&game=double_daily&level=1")  # 10/10, 500칩
+        self.assertEqual((data["start"], data["sb"], data["ante"], data["icm"]), (50.0, 1.0, "none", None))  # 등수 상금이 없어 칩 EV
+        self.assertEqual(range_view("brand=finalnine&game=double_daily&level=2")["start"], 10.0)  # 50/50
+        brands = {b["name"]: b for b in range_view("")["brands"]}
+        game = brands["finalnine"]["games"][0]
+        self.assertEqual([(g["label"], g.get("planned")) for g in brands["finalnine"]["games"][1:]],
+                         [(f"{n} (예정)", True) for n in ["몬스터", "바운티", "프리즈아웃"]])  # 아직 구조를 넣지 않은 게임
+        self.assertEqual(range_view("brand=finalnine&game=몬스터")["game"], "")  # 예정 게임은 고를 수 없다
+        self.assertEqual((brands["finalnine"]["label"], game["won"], [l["minutes"] for l in game["levels"]]), ("파이널 나인", 10000, [40, 10]))
 
     def test_antes(self):
         self.assertGreater(weight(TO_BTN + "&ante=bb"), weight(TO_BTN + "&ante=none"))

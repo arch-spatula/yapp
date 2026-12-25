@@ -53,7 +53,7 @@ BUY_INS = {"freezeout": ("프리즈아웃", []), "reentry": ("리엔트리", [])
 #   custom 오픈(BB)·3벳 배수·4벳 이후 배수를 직접 넣는다.
 # 브랜드(매장)별 토너먼트 구조(참고값): brands/<브랜드>.toml 하나가 브랜드 하나다.
 BRANDS = {p.stem: tomllib.loads(p.read_text()) for p in sorted(Path(__file__).with_name("brands").glob("*.toml"))}
-PLANNED_BRANDS = ["파이널 나인", "미믹", "야자수", "러너펍", "잭펍", "치즈펍"]  # 구조를 아직 넣지 않은 브랜드(목록에 '예정'으로만 보인다)
+PLANNED_BRANDS = ["미믹", "야자수", "러너펍", "잭펍", "치즈펍"]  # 구조를 아직 넣지 않은 브랜드(목록에 '예정'으로만 보인다)
 SIZINGS = {"auto": "자동", "live": "라이브 4.5x/3.5x", "mss": "MSS 팟+3BB", "custom": "커스텀"}
 OPEN_BB = 2.0  # 자동 방법의 오픈 크기(BB). 봇이 게임에서 쓰는 open_bb(ranges.toml)와는 따로 둔다
 CUSTOM_DEFAULTS = {"open": OPEN_BB, "three": 3.5, "four": 2.3}
@@ -158,6 +158,11 @@ def ante_factor(total: float) -> float:
     return ((1.5 + total) / 1.5) ** ANTE_EXPONENT
 
 
+def dead_money(t: "Table") -> float:
+    """보통 블라인드(0.5/1)보다 더 들어온 죽은 칩: 앤티와 0.5BB보다 큰 SB(10/10이면 0.5BB 더)."""
+    return t.pot - sum(t.bets.values()) + t.sb - 0.5
+
+
 # ── 액션 트리 ──────────────────────────────────────────────────────────────
 
 @dataclass
@@ -178,21 +183,22 @@ class Table:
     payouts: tuple = ()  # 등수별 상금(매장 게임은 바인권 매수). 있으면 올인 결정에 ICM을 쓴다
     field: tuple = ()  # 다른 테이블에 남은 사람들의 스택(BB). ICM은 이 테이블과 함께 계산한다
     icm_weight: float = 1.0  # ICM 비중(리엔트리할 수 있으면 낮다). 나머지는 칩 EV(칩 비율 × 상금 총액)
+    sb: float = 0.5  # SB 크기(BB). 10/10처럼 BB와 같은 게임도 있다
 
     def live(self, name):  # 아직 행동할 수 있는 자리(폴드·올인 아님)
         return name not in self.folded and self.bets[name] < self.total[name]
 
 
 def deal(seats: list[Seat], ante: str, sizing: tuple = ("auto", OPEN_BB, 3.5, 2.3), payouts: tuple = (),
-         field: tuple = (), weight: float = 1.0) -> Table:
-    """블라인드와 앤티를 낸 처음 상태."""
+         field: tuple = (), weight: float = 1.0, sb: float = 0.5) -> Table:
+    """블라인드와 앤티를 낸 처음 상태. sb는 SB 크기(BB)다."""
     size = len(seats)
     antes = {s.name: min(s.stack, ANTES[ante][1](size, s.key == "BB")) for s in seats}
     total = {s.name: s.stack - antes[s.name] for s in seats}
-    blinds = {0: 1.0, 1: 0.5} if size == 2 else {0: 0.5, 1: 1.0}  # 헤즈업은 0번이 BB, 1번이 버튼·SB
+    blinds = {0: 1.0, 1: sb} if size == 2 else {0: sb, 1: 1.0}  # 헤즈업은 0번이 BB, 1번이 버튼·SB
     bets = {s.name: min(total[s.name], blinds.get(s.index, 0.0)) for s in seats}
     return Table(seats, total, bets, sum(antes.values()) + sum(bets.values()), raisers=[], callers=[], acted=set(), folded=set(), called={},
-                 sizing=sizing, payouts=payouts, field=field, icm_weight=weight)
+                 sizing=sizing, payouts=payouts, field=field, icm_weight=weight, sb=sb)
 
 
 def raise_name(level: int) -> str:
@@ -981,19 +987,19 @@ GRID_HANDS = [hand for row in GRID for hand in row]
 
 
 def line_ranges(seats: list[Seat], ante: str, line: list[str], depth_of, sizing: tuple,
-                payouts: tuple = (), field: tuple = (), weight: float = 1.0) -> dict[str, dict[str, float]]:
+                payouts: tuple = (), field: tuple = (), weight: float = 1.0, sb: float = 0.5) -> dict[str, dict[str, float]]:
     """줄을 처음부터 다시 따라가며, 자리마다 고른 액션의 모델 빈도를 곱해 남은 레인지(핸드 → 비중)를 만든다.
 
     모델이 그 액션을 0%로 보는 경우(예: 모델 밖의 콜)는 그 결정은 레인지를 좁히지 않는다.
     """
     weights = {s.name: dict.fromkeys(GRID_HANDS, 1.0) for s in seats}
     for i, token in enumerate(line):
-        t = deal(seats, ante, sizing, payouts, field, weight)
+        t = deal(seats, ante, sizing, payouts, field, weight, sb)
         _, actor, _ = play(t, line[:i], depth_of)
         if actor is None or token == "f":
             continue
         depth = depth_of(t, actor)
-        ante_total = t.pot - sum(t.bets.values())
+        ante_total = dead_money(t)
         strategy = strategy_for(t, actor, depth, ante_factor(ante_total) if len(t.raisers) <= 1 else 1.0)[0]
         part = 0 if token[0] in "ra" else 1  # r2처럼 직접 넣은 레이즈도 레이즈
         if not t.raisers and token == "c" and actor.key != "BB" and not any(f[1] for f in strategy.values()):
@@ -1017,7 +1023,7 @@ def range_view(query: str) -> dict:
     early는 얼리칩(일찍 입장하면 더 받는 칩, BB), late는 얼리칩을 못 받은(늦게 들어온) 자리,
     stack은 현재 스택을 직접 정한 자리, lock은 자리의 읽음이다. crowd는 읽음을 정하지 않은 자리에 쓸 필드(분류나 BASELINE)다.
     board는 보드 칸('As,K?,??')이고, 프리플랍이 끝나 플랍을 본 자리들의 레인지를 그 보드에서 비교한다.
-    focus는 그때 차트에 보일 자리다. sizing은 레이즈 크기 방법(SIZINGS)이고 custom이면 c_open(BB)·c_three·c_four(배수)를 쓴다.
+    focus는 그때 차트에 보일 자리다. sb는 SB 크기(BB, 기본 0.5)이고 매장 게임을 고르면 그 레벨의 SB/BB로 정한다. sizing은 레이즈 크기 방법(SIZINGS)이고 custom이면 c_open(BB)·c_three·c_four(배수)를 쓴다.
     hold는 그 자리가 들고 있다고 정한 핸드('CO:AKs,AQs')나 무늬까지 정한 콤보('CO:AhKh,AdKd')다.
     정하지 않은 자리는 모른다고 보고 모델 레인지를 쓴다.
     post는 프리플랍 뒤 액션이다: x 체크, b<금액> 벳·레이즈(그 스트리트 합계 BB), c 콜, f 폴드, a 올인.
@@ -1028,6 +1034,7 @@ def range_view(query: str) -> dict:
     size = int(params["size"]) if params.get("size") in [str(n) for n in TABLE_SIZES] else 9
     start = int(params["start"]) if params.get("start") in [str(n) for n in START_STACKS] else 100
     ante = params.get("ante") if params.get("ante") in ANTES else "bb"  # 기본은 BB 앤티
+    sb = min(number(params.get("sb", ""), 0.5, 0.1), 1.0)  # SB 크기(BB). BB보다 클 수 없다
     early = number(params.get("early", ""), 0.0, 0.0)
     # 브랜드 → 게임 → 레벨을 고르면 시작 스택(첫 엔트리 칩 ÷ BB)·얼리칩·앤티를 그 구조에서 정한다.
     brand = params.get("brand") if params.get("brand") in BRANDS else ""
@@ -1037,7 +1044,8 @@ def range_view(query: str) -> dict:
         info = BRANDS[brand]["games"][game]
         levels = BRANDS[brand]["blinds"][info["blinds"]]["levels"]
         level = int(params["level"]) if params.get("level") in [str(n) for n in range(1, len(levels) + 1)] else 1
-        _, bb, ante_chips = levels[level - 1]
+        sb_chips, bb, ante_chips = levels[level - 1]
+        sb = round(sb_chips / bb, 2)
         start = round(info["chips"][0] / bb, 1)
         early = round(info["early"] / bb, 1)
         ante = "bb" if ante_chips else "none"
@@ -1100,8 +1108,8 @@ def range_view(query: str) -> dict:
     def depth_of(t: Table, actor: Seat) -> str:
         return stack_depth(BASELINE, effective(t, actor))
 
-    table = deal(seats, ante, sizing, pay, field, weight)
-    ante_total = table.pot - sum(table.bets.values())
+    table = deal(seats, ante, sizing, pay, field, weight, sb)
+    ante_total = dead_money(table)
     line = [x for x in params.get("line", "").split(",") if x]
     history, actor, end = play(table, line, depth_of)
     result = {
@@ -1109,7 +1117,7 @@ def range_view(query: str) -> dict:
         "sizes": [{"name": n, "label": "헤즈업" if n == 2 else f"{n}인"} for n in TABLE_SIZES],
         "starts": START_STACKS,
         "antes": [{"name": k, "label": v[0]} for k, v in ANTES.items()],
-        "ante": ante, "early": early, "sizing": method, "custom": custom,
+        "ante": ante, "sb": sb, "early": early, "sizing": method, "custom": custom,
         "sizings": [{"name": k, "label": v} for k, v in SIZINGS.items()],
         "holds": {n: h for n, h in holds.items() if n in {s.name for s in seats}},
         "buyins": [{"name": k, "label": v[0]} for k, v in BUY_INS.items()], "buyin": buyin, "times": times,
@@ -1143,7 +1151,7 @@ def range_view(query: str) -> dict:
     ante_f = ante_factor(ante_total) if len(table.raisers) <= 1 else 1.0  # 3벳 이상 팟은 이미 커서 앤티 영향이 작다
     strategy, bluff, evs, notes, details, spot = strategy_for(table, actor, depth, ante_f)
     if ante_total and ante_f != 1.0:
-        details.append(f"앤티로 처음 팟이 {1.5 + ante_total:g}BB → 오픈·디펜스 ×{ante_f:.2f}")
+        details.append(f"앤티·SB로 처음 팟이 {1.5 + ante_total:g}BB → 오픈·디펜스 ×{ante_f:.2f}")
     acts = options(table, actor, depth)
     raise_option = next((o for o in acts if o["token"] == "r"), None) or next((o for o in acts if o["token"] == "a"), None)
 
@@ -1152,7 +1160,7 @@ def range_view(query: str) -> dict:
     value_combos, bluff_combos = share(0, False), share(0, True)
     # 레인지 유형: 이 자리가 지금 들고 있는 레인지를 차트의 핸드 강도 순서(ORDER)로 세운다.
     # (상대 레인지 대비 에퀴티로 세우면 A5s 같은 블러프가 스몰 페어·수딧 커넥터보다 위에 와 보통 쓰는 분류와 어긋난다)
-    own = line_ranges(seats, ante, result["line"], depth_of, sizing, pay, field, weight)[actor.name]  # 핸드 → 비중(이 줄에서 남은 레인지)
+    own = line_ranges(seats, ante, result["line"], depth_of, sizing, pay, field, weight, sb)[actor.name]  # 핸드 → 비중(이 줄에서 남은 레인지)
     whole = {h: combos(h) * w for h, w in own.items()}
     strength = {h: -i for i, h in enumerate(ORDER)}
     bluff_share = round(100 * bluff_combos / (value_combos + bluff_combos)) if bluff_combos else 0
@@ -1204,7 +1212,7 @@ def suited(slots: list[str], dead: set[str] = frozenset()) -> list[str]:
 
 
 def brand_list() -> list[dict]:
-    """페이지에 줄 브랜드 → 게임 목록: 게임마다 바이인, 칩, 레벨(SB/BB/앤티), 상금 문구."""
+    """페이지에 줄 브랜드 → 게임 목록: 게임마다 바이인, 칩, 레벨(SB/BB/앤티), 상금 문구. 구조를 아직 넣지 않은 게임(planned_games)은 '예정'으로만 붙인다."""
     return ([{"name": key, "label": b["name"], "games": game_list(b)} for key, b in BRANDS.items()]
             + [{"name": "", "label": f"{name} (예정)", "games": [], "planned": True} for name in PLANNED_BRANDS])
 
@@ -1215,12 +1223,15 @@ def game_list(brand: dict) -> list[dict]:
         blinds = brand["blinds"][g["blinds"]]
         result.append({
             "name": key, "label": g["name"], "won": g["tickets"] * brand["ticket_won"], "tickets": g["tickets"],
-            "chips": g["chips"], "early": g["early"], "minutes": g["minutes"],
+            "chips": g["chips"], "early": g["early"], "minutes": g.get("minutes"),
             "start_players": g.get("start_players"), "last_entry_level": g.get("last_entry_level"), "prize": g["prize"],
-            "levels": [{"level": i + 1, "sb": sb, "bb": bb, "ante": ante, "break": i + 1 in blinds["breaks"]}
+            "notes": g.get("notes", []),
+            # 레벨마다 시간이 다르면 구조표의 minutes(레벨별 분)를 쓴다
+            "levels": [{"level": i + 1, "sb": sb, "bb": bb, "ante": ante, "break": i + 1 in blinds["breaks"],
+                        "minutes": blinds["minutes"][i] if "minutes" in blinds else g["minutes"]}
                        for i, (sb, bb, ante) in enumerate(blinds["levels"])],
         })
-    return result
+    return result + [{"name": "", "label": f"{name} (예정)", "planned": True} for name in brand.get("planned_games", [])]
 
 
 def postflop_width(seat: Seat, depth: str) -> float:
@@ -1297,7 +1308,7 @@ def start_analysis(ranges: dict, slots: list[str], known: dict | None = None) ->
 
 def postflop_view(params, seats, ante, result, table, alive, slots, holds, depth_of, sizing) -> dict:
     """프리플랍이 끝난 뒤: 포스트플랍 액션을 따라가 남은 레인지, 보드 분석, 차례인 자리의 전략."""
-    ranges = line_ranges(seats, ante, result["line"], depth_of, sizing, table.payouts, table.field, table.icm_weight)
+    ranges = line_ranges(seats, ante, result["line"], depth_of, sizing, table.payouts, table.field, table.icm_weight, table.sb)
     names = [s.name for s in alive]
     # 숫자를 아는 카드까지 진행한다. 무늬를 모르는 칸은 레인보우로 채워 계산한다(가정). 정한 콤보의 카드는 피한다.
     exact = next((i for i, x in enumerate(slots) if x[0] == "?"), len(slots))
