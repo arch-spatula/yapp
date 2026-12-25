@@ -424,6 +424,42 @@ class SavvyPostflopTest(unittest.TestCase):
         self.assertEqual(plans("5c5d"), 0)
         self.assertGreater(plans("KdQs"), 0)
 
+    def test_turn_check_raise_bluff_then_river_pot_bet(self):
+        # 헤즈업: BB(0번)가 턴에서 체크하고 버튼이 벳 → 숙련된 성향은 거트샷(JT on K-9-4-2)으로도 가끔 체크레이즈한다
+        def turn_spot(hole):
+            state = flop_state([hole, "AsQd"], "Ks9c4d")
+            state.check_or_call()
+            state.check_or_call()
+            state.deal_board("2h")
+            state.check_or_call()
+            state.complete_bet_or_raise_to(800)
+            return state
+        raised = 0
+        for seed in range(100):
+            state, bot = turn_spot("JhTh"), StyleBot(BALANCED_REG, random.Random(seed))
+            bot.act(state)
+            if type(state.operations[-1]).__name__ == "CompletionBettingOrRaisingTo":
+                raised += 1
+                self.assertTrue(bot._turn_xr)
+        self.assertGreater(raised, 10)
+
+        # 콜을 받은 리버: 놓친 드로우는 자주, 투페어 이상은 늘 팟 크기로 먼저 걸고, 원페어는 체크한다
+        def river(hole, seed):
+            state, bot = turn_spot(hole), StyleBot(BALANCED_REG, random.Random(seed))
+            state.complete_bet_or_raise_to(2400)
+            state.check_or_call()
+            state.deal_board("3c")
+            pot, ops = state.total_pot_amount, len(state.operations)
+            bot._turn_xr = True
+            bot.act(state)
+            op = state.operations[ops]
+            return getattr(op, "amount", 0) / pot if type(op).__name__ == "CompletionBettingOrRaisingTo" else 0
+        bluffs = [river("JhTh", seed) for seed in range(100)]
+        self.assertTrue(40 < sum(1 for r in bluffs if r) < 90)
+        self.assertTrue(all(r == 0 or abs(r - 1) < 0.05 for r in bluffs))
+        self.assertAlmostEqual(river("Kh9h", 0), 1, delta=0.05)  # 투페어
+        self.assertEqual({river("Qh9h", seed) for seed in range(30)}, {0})  # 세컨드 페어
+
     def test_board_edges(self):
         # UTG 오픈 대 BB 콜: 654에서 UTG는 오버페어로 레인지가 앞서지만 넛(투페어·셋·스트레이트)은 BB가 많다.
         # K72에서는 UTG가 레인지로 앞서고 넛도 밀리지 않는다. 헤즈업 버튼 대 BB의 KT9는 비슷하다

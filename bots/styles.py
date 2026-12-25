@@ -66,6 +66,11 @@ SEMI_RAISE = 0.5  # 벳을 받았을 때 드로우(아웃 8개 이상)로 레이
 GUTSHOT_SEMI = 0.5  # 체크로 넘어왔을 때 거트샷(아웃 4~7개)으로 베팅할 확률(semi_bluff에 곱한다)
 BARREL = 0.5  # 플랍에 베팅했고 턴에 겁나는 카드(오버카드, 플러시 가능)가 오면 에어로 다시 베팅할 확률
 MISSED_DRAW_BLUFF = 0.4  # 턴까지 드로우로 베팅했는데 리버에서 놓쳤으면 블러프할 확률
+# 턴 체크레이즈 → 리버 팟 벳(가정값): 숙련된 성향은 헤즈업 턴에서 체크한 뒤 벳을 받으면 거트샷(아웃 4~7개)으로도
+# XR_BLUFF(× semi_bluff) 확률로 체크레이즈한다(아웃 8개 이상은 SEMI_RAISE). 턴 체크레이즈가 콜을 받으면 리버에서 먼저
+# 팟 크기로 폴러라이즈드하게 건다: 투페어 이상은 늘, 놓친 드로우(에어)는 XR_BARREL(× savvy) 확률로. 원페어는 체크한다
+XR_BLUFF = 0.5
+XR_BARREL, XR_RIVER_BET = 0.7, 1.0
 DRY_TRAP = 0.3  # 헤즈업 마른 플랍(레인보우, 안 이어짐)에서 탑페어로 체크할 확률
 SET_TRAP = 0.4  # 같은 플랍에서 트립스 이상으로 체크(체크레이즈·턴 노림)할 확률
 DRY_BET, WET_BET = 1 / 3, 3 / 4  # 플랍 베팅 크기(팟 대비): 마른 보드와 페어 보드는 작게, 젖은 보드는 크게
@@ -695,6 +700,7 @@ class StyleBot:
         self._now = style  # 이번 결정에 쓰는 성향(버블 압박을 반영한다)
         self._bet_streets: set[int] = set()  # 이번 판에 내가 베팅·레이즈한 포스트플랍 스트리트
         self._drew = False  # 이번 판 턴에 드로우(아웃 8개 이상)가 있었다
+        self._turn_xr = False  # 이번 판 턴에 체크레이즈했다(XR_BLUFF 설명)
         self._names = None  # 이번 판의 자리별 이름(hand_start)
         self.reads: dict[str, list[int]] = {}  # 상대 이름 → [포스트플랍에서 받은 벳, 그중 폴드]
         self.notes: dict[str, Counter] = {}  # 상대 이름 → 2단계 관찰(본 판, VPIP, 체크레이즈, 공개된 리버 벳)
@@ -773,6 +779,7 @@ class StyleBot:
         self._check_raise = None
         self._bet_streets = set()
         self._drew = False
+        self._turn_xr = False
 
     def act(self, state: State) -> None:
         self._seat = state.actor_index
@@ -1034,6 +1041,8 @@ class StyleBot:
         raiser = preflop_raiser(state)
         actions = street_actions(state)
         bettors = [p for p, bet in actions if bet]
+        mine = [k for k, (p, _) in enumerate(actions) if p == player]
+        checked = bool(mine) and not any(bet for _, bet in actions[:mine[0]])  # 이번 스트리트에 먼저 체크했다
         bluff, call_down, semi_bluff = s.bluff, s.call_down, s.semi_bluff
         if street == 1 and raiser == player and s.cbet is not None:
             bluff = s.cbet  # C벳
@@ -1090,6 +1099,12 @@ class StyleBot:
                 state.check_or_call()  # 마른 플랍의 트랩: 탑페어는 팟 조절, 트립스 이상은 체크레이즈·턴을 노린다
             elif s.savvy and previous_aggressor(state) not in (None, player) and previous_aggressor(state) in state.actor_indices:
                 state.check_or_call()  # 공격자에게 체크한다(동크 벳은 약한 플레이어의 습관). 강한 패는 벳이 오면 체크레이즈한다
+            elif s.savvy and street == 3 and self._turn_xr and opponents == 1:
+                # 턴 체크레이즈 뒤 리버: 투페어 이상과 놓친 드로우만 팟 크기로 건다(XR_BLUFF 설명)
+                if strength >= 2 or (strength == 0 and not no_bluff and self._chance(XR_BARREL * s.savvy)):
+                    self._raise_to(state, state.total_pot_amount * XR_RIVER_BET)
+                else:
+                    state.check_or_call()
             elif weak_pair:
                 state.check_or_call()
             # 숙련된 성향은 약한 페어로 체크레이즈를 노리지 않는다(탑페어·오버페어·투페어 이상)
@@ -1161,6 +1176,9 @@ class StyleBot:
             self._raise_to(state, max(state.bets) * 3)
         elif s.savvy and street < 3 and outs >= 8 and not all_in and self._chance(SEMI_RAISE * semi_bluff):
             self._raise_to(state, max(state.bets) * 3)  # 드로우로 세미블러프 레이즈(먼저 체크했으면 체크레이즈)
+        elif (s.savvy and street == 2 and checked and opponents == 1 and len(bettors) == 1 and 4 <= outs < 8
+              and not all_in and not no_bluff and self._chance(XR_BLUFF * semi_bluff)):
+            self._raise_to(state, max(state.bets) * 3)  # 거트샷으로 턴 체크레이즈 블러프
         elif weak_late and not draw_ok:
             fold_or_sunk_call()
         elif strength >= s.call_strength or draw_ok or floating or catch or self.rng.random() < call_down:
@@ -1170,3 +1188,5 @@ class StyleBot:
                 state.check_or_call()
         else:
             fold_or_sunk_call()
+        if street == 2 and checked and isinstance(state.operations[-1], CompletionBettingOrRaisingTo):
+            self._turn_xr = True
