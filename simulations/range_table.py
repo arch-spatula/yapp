@@ -45,7 +45,7 @@ ANTES = {"none": ("없음", lambda n, bb: 0.0), "bb": ("BB 앤티 (1BB)", lambda
 # 리바이는 첫 바이인 이후 횟수를 고른다. 0회는 무제한이다. 레인지에는 반영하지 않고 표시만 한다.
 BUY_INS = {"freezeout": ("프리즈아웃", []), "reentry": ("리엔트리", []), "rebuy": ("리바이", [1, 2, 3, 0])}
 # 레이즈 크기 정하는 방법(사람마다 다르다): 이름 → 화면 이름
-#   auto   오픈은 OPEN_BB(+림퍼당 1BB), 3벳은 IP 3배·OOP 4배(+콜러당 1배), 4벳부터 IP 2.2배·OOP 2.5배
+#   auto   오픈은 OPEN_BB(매장 게임이 open_bb를 정하면 그 값, +림퍼당 1BB), 3벳은 IP 3배·OOP 4배(+콜러당 1배), 4벳부터 IP 2.2배·OOP 2.5배
 #   live   라이브 게임에서 자주 보이는 방법: 얼리 포지션 4.5배, 레이트 포지션(CO·BTN) 3.5배. 오픈과 3벳에 쓰고
 #          (림퍼·콜러당 1배 더), 4벳부터는 auto와 같다. 블라인드는 포지션이 없어 얼리로 친다(가정).
 #   mss    Mastering Small Stakes No-Limit Hold'em의 오픈: 지금 팟 + 3BB, 얼리(UTG~UTG+4)는 +1BB, 미들(LJ·HJ)은 +0.5BB.
@@ -219,10 +219,8 @@ def raise_size(t: Table, actor: Seat, depth: str) -> float:
         elif method == "mss":
             extra = 1.0 if OPENER_GROUP.get(actor.key) == "EP" else 0.5 if actor.key in ("LJ", "HJ") else 0.0
             to = t.pot + 3 + extra
-        elif method == "custom":
+        else:  # 자동·커스텀: open_bb는 커스텀 값이거나 자동 오픈(매장 게임이 정할 수 있다)
             to = open_bb + limpers
-        else:
-            to = OPEN_BB + limpers
     else:
         last = next(s for s in t.seats if s.name == t.raisers[-1])
         ip = actor.index > last.index
@@ -1059,7 +1057,9 @@ def range_view(query: str) -> dict:
     weight = min(weight, 1.0)
     method = params.get("sizing") if params.get("sizing") in SIZINGS else "auto"
     custom = {k: number(params.get(f"c_{k}", ""), v, 1.0) for k, v in CUSTOM_DEFAULTS.items()}
-    sizing = (method, custom["open"], custom["three"], custom["four"])
+    # 자동 오픈 크기: 매장 게임이 open_bb를 정했으면 그 값(캐시게임처럼 3BB 등), 아니면 OPEN_BB
+    auto_open = float(BRANDS[brand]["games"][game].get("open_bb", OPEN_BB)) if game else OPEN_BB
+    sizing = (method, custom["open"] if method == "custom" else auto_open, custom["three"], custom["four"])
     holds = {}
     for item in qs.get("hold", []):
         name, _, hands = item.partition(":")
@@ -1117,7 +1117,7 @@ def range_view(query: str) -> dict:
         "sizes": [{"name": n, "label": "헤즈업" if n == 2 else f"{n}인"} for n in TABLE_SIZES],
         "starts": START_STACKS,
         "antes": [{"name": k, "label": v[0]} for k, v in ANTES.items()],
-        "ante": ante, "sb": sb, "early": early, "sizing": method, "custom": custom,
+        "ante": ante, "sb": sb, "early": early, "sizing": method, "custom": custom, "auto_open": auto_open,
         "sizings": [{"name": k, "label": v} for k, v in SIZINGS.items()],
         "holds": {n: h for n, h in holds.items() if n in {s.name for s in seats}},
         "buyins": [{"name": k, "label": v[0]} for k, v in BUY_INS.items()], "buyin": buyin, "times": times,

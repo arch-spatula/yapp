@@ -482,6 +482,11 @@ class RangeViewTest(unittest.TestCase):
         data = range_view("brand=finalnine&game=double_daily&level=1")  # 10/10, 500칩
         self.assertEqual((data["start"], data["sb"], data["ante"], data["icm"]), (50.0, 1.0, "none", None))  # 등수 상금이 없어 칩 EV
         self.assertEqual(range_view("brand=finalnine&game=double_daily&level=2")["start"], 10.0)  # 50/50
+        # 캐시게임처럼 자동 오픈이 3BB다(다른 방법은 그대로)
+        self.assertEqual(data["auto_open"], 3.0)
+        self.assertIn("오픈 3", [o["label"] for o in data["options"]])
+        self.assertIn("오픈 2.5", [o["label"] for o in range_view("brand=finalnine&game=double_daily&sizing=custom&c_open=2.5")["options"]])
+        self.assertEqual(range_view("")["auto_open"], 2.0)
         brands = {b["name"]: b for b in range_view("")["brands"]}
         game = brands["finalnine"]["games"][0]
         self.assertEqual([(g["label"], g.get("planned")) for g in brands["finalnine"]["games"][1:]],

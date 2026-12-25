@@ -256,9 +256,9 @@ function render() {
                  small(`BB ${data.early ? `(시작의 ${+(100 * data.early / data.start).toFixed(1)}%)` : "(0 = 없음)"}`)]),
     row("앤티", data.antes.map(a => button(a.label, a.name === data.ante, () => { pick.ante = a.name; load(); }))),
     row("SB", [numberInput(data.sb, "60px", v => { pick.sb = v; load(); }), small("BB (보통 0.5, 10/10처럼 BB와 같으면 1)")])]),
-    // 레이즈 크기 방법. 자동은 오픈 2BB로 정한다. 버튼에 마우스를 올리면 설명이 보인다.
+    // 레이즈 크기 방법. 자동은 오픈 2BB(매장 게임이 정하면 그 값, 파이널 나인은 3BB)로 정한다. 버튼에 마우스를 올리면 설명이 보인다.
     row("레이즈 크기", data.sizings.map(m => Object.assign(button(m.label, m.name === data.sizing, () => { pick.sizing = m.name; load(); }),
-      { title: { auto: "오픈 2BB · 3벳 IP 3배·OOP 4배 · 4벳부터 2.2/2.5배",
+      { title: { auto: `오픈 ${data.auto_open}BB · 3벳 IP 3배·OOP 4배 · 4벳부터 2.2/2.5배`,
                  live: "얼리(블라인드 포함) 4.5배, CO·BTN 3.5배. 오픈과 3벳에 쓰고 4벳부터는 자동과 같습니다.",
                  mss: "Mastering Small Stakes NLHE: 오픈 = 지금 팟 + 3BB, 얼리 +1BB, 미들 +0.5BB. 3벳부터는 자동과 같습니다.",
                  custom: "오픈(BB)·3벳 배수·4벳 이후 배수를 직접 넣습니다." }[m.name] }))),
