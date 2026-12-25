@@ -328,6 +328,11 @@ def vs_3bet_side(opener: Seat, three_bettor: Seat) -> str:
     return vs_3bet_key(opener.key, "IP" if opener.index > three_bettor.index else "OOP")
 
 
+def open_key(seat: Seat) -> tuple[str, str]:
+    """첫 레이즈의 레인지 키. BB는 오픈 표가 없다(먼저 레이즈하면 림퍼 상대 아이솔레이션이다): 림퍼 상대 레이즈 표."""
+    return ("open", seat.key) if seat.key in RANGES["open"] else ("limpers.raise", "")
+
+
 def node(seat: Seat, raisers: list[str], callers: int, by_name: dict) -> tuple[str, str, float]:
     """seat이 raisers만큼 레이즈를 받았을 때 쓰는 표: (표 경로, 상황 이름, 오버콜 배율). 레이즈가 없으면 ('open', …)."""
     level = len(raisers)
@@ -352,7 +357,8 @@ def node_sets(seat: Seat, raisers: list[str], callers: int, by_name: dict) -> tu
     """node의 표 → (밸류 레이즈, 밸류가 아닌 레이즈, 콜). 스퀴즈는 콜러 수만큼 좁힌다."""
     path, _, overcall = node(seat, raisers, callers, by_name)
     if path == "open":
-        return parse(RANGES["open"][seat.key]), frozenset(), frozenset()
+        table, sub = open_key(seat)
+        return (parse(RANGES["open"][sub]) if sub else parse(RANGES["limpers"]["raise"])), frozenset(), frozenset()
     if "|" in path:
         raise_path, call_path = path.split("|")
         value, bluff, _ = node_table(raise_path)
@@ -364,7 +370,7 @@ def node_sets(seat: Seat, raisers: list[str], callers: int, by_name: dict) -> tu
 def read_width(seat: Seat, level: int, raisers: list[str], by_name: dict, depth: str, part: str) -> float:
     """seat의 읽음이 level번째 레이즈를 받은 자리에서 기준보다 몇 배 넓게 part(raise·continue)하는지."""
     if level == 0:
-        return ratio(seat.read, [("open", seat.key)], depth)
+        return ratio(seat.read, [open_key(seat)], depth)
     if level == 1:
         sub = vs_open_key(by_name[raisers[0]].key, seat.key)
         keys = [("vs_open.raise", sub)] + ([("vs_open.call", sub)] if part == "continue" else [])

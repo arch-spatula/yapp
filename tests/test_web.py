@@ -243,6 +243,15 @@ class RangeViewTest(unittest.TestCase):
         self.assertIn("플랍", range_view(CO_OPENS + ",c")["end"])
         self.assertEqual(range_view("line=f,x,r")["line"], ["f"])
 
+    def test_bb_isolation_raise_over_sb_limp(self):
+        # 5인: 모두 폴드하고 SB가 림프, BB가 아이솔레이션 레이즈. BB는 오픈 표가 없어 림퍼 상대 레이즈 표로 읽는다
+        data = range_view("size=5&line=f,f,f,c,r3")
+        self.assertEqual((data["actor"], data["spot"]), ("SB", "오픈을 받음"))
+        self.assertTrue(any(f["call"] or f["raise"] for f in data["strategy"].values()))
+        # 읽음을 붙인 BB(레크)의 아이솔레이션도, SB가 다시 올린 뒤의 BB 차례도 계산한다
+        self.assertEqual(range_view("size=5&lock=BB:REC&line=f,f,f,c,r3")["actor"], "SB")
+        self.assertEqual(range_view("size=5&line=f,f,f,c,r3,r")["actor"], "BB")
+
     def test_bluffs_only_when_raise_ev_is_positive(self):
         for line in ("", TO_BTN, CO_OPENS, BTN_3BETS, "line=f,r,f,r,f,f,f,f,f,r", "line=f,r,f,r", "start=200&line=f,r,f,r,f,f,f,f,f,r,r"):
             data = range_view(line)
