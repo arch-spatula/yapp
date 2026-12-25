@@ -14,7 +14,7 @@ LJ = "44+, A2s+, K9s+, Q9s+, J9s+, T8s+, 98s, 87s, ATo+, KJo+, QJo"
 HJ = "33+, A2s+, K8s+, Q9s+, J8s+, T8s+, 97s+, 87s, 76s, A9o+, KTo+, QTo+, JTo"
 CO = "22+, A2s+, K6s+, Q8s+, J8s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A8o+, A5o, KTo+, QTo+, JTo"
 BTN = "22+, A2s+, K2s+, Q5s+, J7s+, T7s+, 96s+, 85s+, 74s+, 64s+, 53s+, 43s, A2o+, K8o+, Q9o+, J9o+, T8o+, 98o"
-SB = "22+, A2s+, K5s+, Q8s+, J8s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, A7o+, A5o, KTo+, QTo+, JTo"
+SB = "22+, A2s+, K2s+, Q4s+, J6s+, T6s+, 96s+, 85s+, 74s+, 64s+, 53s+, 43s, A2o+, K7o+, Q9o+, J9o+, T8o+, 98o"  # BB 한 명만 남은 블라인드 대 블라인드 스틸
 "BTN/SB" = "22+, A2s+, K2s+, Q2s+, J4s+, T6s+, 96s+, 85s+, 74s+, 63s+, 53s+, 43s, A2o+, K5o+, Q8o+, J8o+, T8o+, 97o+, 87o"
 
 # bluff는 raise 가운데 밸류가 아닌 핸드(봇이 블러프로 올리는 핸드)다. 봇은 쓰지 않는다. 레인지 표 페이지는 이 핸드를
@@ -23,10 +23,15 @@ SB = "22+, A2s+, K5s+, Q8s+, J8s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, A7o+, A5o, 
 # 키는 [vs_open.<오픈한 자리>.<내 자리>]다. 오픈한 자리: EP(LJ보다 앞), MP(LJ·HJ), CO, BTN, SB(헤즈업 버튼 포함).
 # 내 자리: IP(오픈한 사람 뒤에서 콜드콜, 블라인드 제외), SB, BB. 앞자리 오픈일수록 강한 레인지라 더 타이트하게 받고,
 # 뒷자리 오픈(스틸)일수록 3벳(블러프 포함)과 BB 디펜스가 넓어진다. SB는 BB가 뒤에 남아 있어 콜보다 3벳 위주다.
-[vs_open.EP.IP]
-raise = "QQ+, AKs, AKo, A5s"
+[vs_open.EP.IP]  # 앞 포지션 오픈에 LJ·HJ 등 포지션 있는 자리. 3벳 밸류는 4벳 밸류(QQ+·AK)보다 한 단계 넓다
+raise = "JJ+, AKs, AKo, AQs, KQs, A5s"
 bluff = "A5s"
-call = "JJ-77, AQs-AJs, KQs, KJs, QJs, JTs, T9s, AQo"
+call = "TT-77, AJs, KJs, QJs, JTs, T9s, AQo"
+
+[vs_open.EP.LATE]  # CO·BTN: 조금 더 넓게 3벳하고, 콜은 줄여 3벳 아니면 폴드 쪽으로
+raise = "JJ+, AKs, AKo, AQs, AJs, KQs, AQo, A5s-A4s"
+bluff = "A5s-A4s"
+call = "TT-77, ATs, KJs, QJs, JTs, T9s"
 
 [vs_open.EP.SB]
 raise = "QQ+, AKs, AKo, A5s"
@@ -35,7 +40,7 @@ call = "JJ-99, AQs-AJs, KQs, AQo"
 
 [vs_open.EP.BB]
 raise = "QQ+, AKs, AKo"
-call = "JJ-22, AQs-A2s, KTs+, QTs+, J9s+, T9s, 98s, 87s, 76s, 65s, AQo-AJo, KQo"
+call = "JJ-22, AQs-A2s, K8s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 76s, 65s, 54s, AQo-ATo, KJo+, QJo"
 
 [vs_open.MP.IP]
 raise = "JJ+, AQs+, AKo, KQs, A5s-A4s"
@@ -50,7 +55,7 @@ call = "TT-88, AJs, KJs, QJs, AQo"
 [vs_open.MP.BB]
 raise = "JJ+, AQs+, AKo, A5s-A4s"
 bluff = "A5s-A4s"
-call = "TT-22, AJs-A2s, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 76s, 65s, 54s, AQo-ATo, KJo+, QJo"
+call = "TT-22, AJs-A2s, K7s+, Q8s+, J8s+, T8s+, 97s+, 86s+, 75s+, 64s+, 54s, AQo-A9o, KTo+, QTo+, JTo"
 
 [vs_open.CO.IP]
 raise = "TT+, AJs+, KQs, AQo+, A5s-A3s, 76s, 65s"
@@ -97,6 +102,9 @@ bluff = "A5s-A4s"
 
 # 3벳을 받았을 때: raise는 4벳, call은 콜. 키는 3벳한 사람 대비 내 포지션(IP: 포스트플랍에 나중에 행동).
 # 포지션이 없으면(OOP) 플랍을 불리하게 치르므로 콜을 좁히고 4벳·폴드 위주로 한다.
+# 오픈한 사람은 이 표의 raise로 4벳하고, 자기 오픈 레인지의 상위 일부를 계속 간다(bots/ranges.py의 VS_3BET_CONTINUE가
+# 자리별 표 vs_3bet.<자리>.IP·OOP를 만든다). 오픈 폭이 자리마다 11~46%로 달라 이 표 하나로 받으면 뒷자리 오픈의 75~89%를 버려
+# 아무 두 장 3벳이 이득이 됐다. 아래 call은 오픈하지 않고 콜했다가 3벳을 받은 사람(림프·콜드콜 뒤)이 쓴다.
 [vs_3bet.IP]
 raise = "QQ+, AKs, AKo, A5s"
 bluff = "A5s"
@@ -111,6 +119,27 @@ call = "JJ-99, AQs-AJs, KQs, AQo"
 [vs_4bet]
 raise = "QQ+, AKs, AKo"
 call = "JJ, AQs"
+
+# 아래 셋은 숙련된 성향(savvy > 0)만 쓴다(bots/styles.py의 SAVVY 설명).
+# 3벳에 이미 누가 콜했을 때 뒤에서 팟오즈·임플라이드 오즈로 더하는 오버콜: 셋을 노리는 페어와 수딧 커넥터·수딧 A.
+[overcall]
+call = "22+, A2s+, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s, 65s"
+
+# SB 림프 셔브(숙련된 성향, 가정값): 앞이 모두 폴드한 SB가 푸시폴드보다 깊고 bots/styles.py의 LIMP_JAM_BB 이하일 때
+# 이 핸드로 SB_LIMP_JAM 확률만큼 오픈 대신 림프하고, BB가 아이솔레이션 레이즈하면 올인한다. 트랩(프리미엄)과 올인에 강한
+# 핸드(A-x, 페어, 브로드웨이 수딧)를 섞어 BB가 SB 림프를 마음대로 공격하지 못하게 한다.
+[limp_shove]
+sb = "22+, A2s+, A8o+, A5o-A4o, KTs+, KQo, QJs"
+
+# 유효스택 25BB 이하에서 오픈 하나를 받았을 때 바로 올인(리쉬브)하는 레인지. 키는 오픈한 자리 묶음이다.
+[reshove]
+EP = "88+, AJs+, AQo+, KQs"
+MP = "66+, ATs+, AJo+, KJs+"
+LATE = "22+, A2s+, A8o+, A5o, KTs+, QTs+, JTs, KJo+, QJo"
+
+# 뒷자리(CO·BTN·SB) 오픈에 콜러 없이 섞는 폴라라이즈 블러프 3벳: 블로커(A·K)와 플레이어빌리티가 있는 수딧.
+[polar]
+bluff = "A5s-A2s, K9s-K6s, Q9s, J9s, T8s, 97s, 86s, 75s, 64s, 54s"
 
 # 레인지 표 페이지의 프리플랍 트리에서만 쓰는 4벳 이후 레인지(봇은 쓰지 않는다). raise는 다음 레이즈(크면 올인)의 밸류,
 # call은 콜이다. cold는 아직 팟에 돈을 넣지 않고(콜드) 레이즈를 받았을 때다. 100BB 안팎에서는 5벳부터 대개 올인이다.
@@ -138,11 +167,14 @@ raise = "77+, A9s+, KTs+, QJs, AJo+, KQo"
 # 레크리에이션 플레이어가 레이즈 대신 림프하는 레인지. TAG 같은 성향은 쓰지 않는다(limp_scale = 0).
 [limp]
 call = "22+, A2s+, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 75s+, 64s+, 54s, A9o+, KTo+, QTo+, JTo"
+# 앞이 모두 폴드해 SB 차례일 때 레이즈하지 않는 핸드 중 0.5BB를 더 내고 들어가는(컴플리트) 레인지. 가격이 싸서 넓다.
+sb = "22+, A2s+, K2s+, Q2s+, J2s+, T2s+, 95s+, 84s+, 73s+, 63s+, 52s+, 42s+, 32s, A2o+, K2o+, Q4o+, J6o+, T6o+, 96o+, 85o+, 75o+, 64o+, 54o"
 
 # 숏스택(push_bb 이하): push는 아무도 레이즈하지 않았을 때 올인, call은 레이즈를 받았을 때 올인·콜.
 [short]
 push = "22+, A2s+, K8s+, Q9s+, J9s+, T9s, A7o+, KTo+, QJo"
 call = "77+, ATs+, KQs, AJo+"
+push_sb = "22+, A2s+, K2s+, Q3s+, J6s+, T7s+, 96s+, 86s+, 75s+, 65s, 54s, A2o+, K5o+, Q8o+, J9o+, T9o"  # 앞이 모두 폴드해 SB 차례일 때(BB 한 명만 상대)
 
 # 유효스택 구간. 유효스택 = 내 스택과, 아직 폴드하지 않은 상대 중 가장 큰 스택 가운데 작은 쪽(BB 단위).
 # 미들(40~100BB)이 위 기준 레인지 그대로이고, 다른 구간은 성향 배율에 아래 배율을 곱한다(가정값).

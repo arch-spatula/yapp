@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>yapp 태깅 문제</title>
+<style>
+  :root { --bg: #14181d; --panel: #1d232b; --text: #e8edf2; --muted: #93a1b0; --good: #2e8b57; --ok: #d4ac0d; --bad: #c0392b; --accent: #f2c14e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, "Noto Sans KR", sans-serif; }
+  main { max-width: 1000px; margin: 0 auto; padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  h1 { font-size: 18px; margin: 0; }
+  a { color: #8ab4f8; font-size: 12px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .panel { background: var(--panel); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; }
+  .hand { border-top: 1px solid #2c3540; padding: 6px 0; font-size: 13px; }
+  .hand:first-child { border-top: 0; }
+  .street { color: var(--muted); margin-right: 4px; }
+  .act { margin-right: 8px; white-space: nowrap; }
+  .act.target { color: #111; background: var(--accent); border-radius: 4px; padding: 0 4px; font-weight: 700; }
+  .card { display: inline-block; background: #f4f4f4; color: #111; border-radius: 3px; padding: 0 3px; margin-right: 2px; font-weight: 700; }
+  .card.red { color: #c0392b; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  button { background: #2c3540; color: var(--text); border: 1px solid #3a4655; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  button.on { outline: 2px solid var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .good { color: #5fd38d; } .bad { color: #ff7b6b; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>태깅 문제</h1>
+    <span class="muted" id="score"></span>
+    <a href="/quiz">스팟 문제</a>
+  </header>
+  <div class="panel" id="intro">문제를 만드는 중…</div>
+  <div class="panel" id="hands"></div>
+  <div class="panel" id="ask"></div>
+  <div class="panel" id="result" hidden></div>
+</main>
+<script>
+// 내가 폴드한 뒤 지켜본 판들이다. 노란 자리(한 사람, 판마다 포지션이 돈다)의 액션과 쇼다운만 보고 성향을 맞힌다.
+const SUIT = { s: "♠", h: "♥", d: "♦", c: "♣" };
+const score = { group: 0, base: 0, total: 0 };
+let quiz = null, pick = { group: null, base: null };
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(c => c !== null && c !== undefined));
+  return node;
+}
+const card = c => el("span", { className: "card" + ("hd".includes(c[1]) ? " red" : "") }, c[0] + SUIT[c[1]]);
+
+async function next() {
+  document.getElementById("intro").textContent = "문제를 만드는 중…";
+  quiz = await (await fetch("/quiz/tag.json")).json();
+  pick = { group: null, base: null };
+  render();
+}
+
+function render() {
+  document.getElementById("intro").replaceChildren(el("span", {}, `${quiz.size}인 테이블 · 판마다 스택 ${quiz.start}BB · ${quiz.hands.length}판. `),
+    el("span", { className: "muted" }, "노란색이 맞힐 사람입니다(판마다 버튼이 돌아 포지션이 바뀝니다). 숨은 핸드는 쇼다운에서만 보입니다."));
+  document.getElementById("hands").replaceChildren(...quiz.hands.map((h, k) => el("div", { className: "hand" },
+    el("b", {}, `${k + 1}판 · 이 사람 ${h.target}`), " ",
+    ...h.streets.flatMap(s => [el("span", { className: "street" }, s.street), ...s.board.map(card), " ",
+      ...s.acts.map(a => el("span", { className: "act" + (a.seat === h.target ? " target" : "") }, `${a.seat} ${a.text}`))]),
+    ...Object.entries(h.shown).map(([seat, cards]) => el("span", { className: "act" + (seat === h.target ? " target" : "") }, `쇼다운 ${seat} `, ...cards.map(card))))));
+  renderAsk();
+  document.getElementById("result").hidden = true;
+}
+
+function renderAsk() {
+  const done = !document.getElementById("result").hidden;
+  const button = (kind, value, label) => el("button", { className: pick[kind] === value ? "on" : "", disabled: done,
+    onclick: () => { pick[kind] = value; renderAsk(); } }, label);
+  document.getElementById("ask").replaceChildren(
+    el("div", { className: "muted" }, "분류"), el("div", { className: "row" }, ...quiz.groups.map(g => button("group", g.key, g.label))),
+    el("div", { className: "muted", style: "margin-top:8px" }, "기본 성향"),
+    el("div", { className: "row" }, ...quiz.styles.map(s => button("base", s.label, s.label))),
+    el("div", { className: "row" }, el("button", { disabled: done || !pick.group || !pick.base, onclick: submit }, "제출"),
+      el("button", { onclick: next }, "다음 문제")));
+}
+
+function submit() {
+  const a = quiz.answer, g = pick.group === a.group, b = pick.base === a.base, st = a.stats;
+  score.total++; score.group += g; score.base += b;
+  document.getElementById("score").textContent = `분류 ${score.group} / ${score.total} · 성향 ${score.base} / ${score.total}`;
+  const box = document.getElementById("result");
+  box.hidden = false;
+  box.replaceChildren(
+    el("p", {}, el("b", { className: g ? "good" : "bad" }, `분류 ${g ? "정답" : "오답"}`), ` — 정답: ${a.group_label || "(분류 없음)"}`),
+    el("p", {}, el("b", { className: b ? "good" : "bad" }, `성향 ${b ? "정답" : "오답"}`), ` — 정답: ${a.label}`),
+    el("p", {}, `통계(${st.hands}판): VPIP ${st.vpip}판 · PFR ${st.pfr}판 · 쇼다운 ${st.showdowns}판 · 포스트플랍 벳·레이즈 ${st.bets}번 · 콜 ${st.calls}번`),
+    el("p", { className: "muted" }, "레크(피쉬·고래·스테이션·타이트 패시브·매니악)는 밸류 위주로 걸고 약한 패로 따라오며, 레귤러(TAG·LAG·닛·유리대포·균형형)는 블러프가 섞이고 잘 접습니다. 표본이 적어 확신할 수 없는 문제도 있습니다."));
+  renderAsk();
+}
+
+next();
+</script>
+</body>
+</html>

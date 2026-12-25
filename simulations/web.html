@@ -7,51 +7,99 @@
   :root { --felt: #1f6b45; --rail: #5a3a22; --bg: #14181d; --panel: #1d232b; --text: #e8edf2; --muted: #93a1b0; --accent: #f2c14e; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, "Noto Sans KR", sans-serif; display: grid; grid-template-columns: 1fr 300px; height: 100vh; }
-  main { display: grid; grid-template-rows: auto 1fr auto; padding: 16px; gap: 12px; min-width: 0; }
+  /* 한 화면에 다 보이게: 테이블이 남은 높이에 맞춰 줄고, 내 핸드와 버튼은 맨 아래 한 줄 */
+  main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 12px 16px; gap: 10px; min-width: 0; height: 100vh; overflow: hidden; }
   header { display: flex; justify-content: space-between; align-items: baseline; }
   header h1 { font-size: 18px; margin: 0; }
   header .blinds { color: var(--muted); }
-  .stage { position: relative; min-height: 420px; }
-  .table { position: absolute; inset: 12% 10%; background: radial-gradient(ellipse at center, #2a8a5a, var(--felt) 70%); border: 14px solid var(--rail); border-radius: 50%; box-shadow: inset 0 0 40px #0008, 0 10px 30px #0006; }
-  .center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; }
-  .board { display: flex; gap: 6px; justify-content: center; min-height: 64px; }
-  .pot { margin-top: 8px; font-weight: 600; color: var(--accent); }
-  .seat { position: absolute; transform: translate(-50%, -50%); width: 160px; text-align: center; transition: opacity .2s; }
-  .seat .box { background: var(--panel); border: 2px solid #33404d; border-radius: 10px; padding: 6px 8px; }
-  .seat.actor .box { border-color: var(--accent); box-shadow: 0 0 14px #f2c14e88; }
-  .seat.me .box { border-color: #6fb3ff; }
+  /* 테이블: 스팟 문제(/quiz)·레인지 표(/ranges)와 같은 모양. 딜러가 위 가운데, 나는 아래 가운데, 자리는 시계 방향 */
+  .stage { position: relative; min-height: 0; }
+  .felt { position: absolute; inset: 34px 70px; border-radius: 999px; background: radial-gradient(ellipse at center, #2a8a5a, #1f6b45 70%); border: 12px solid #5a3a22; }
+  .dealer { position: absolute; left: 50%; top: 0; transform: translateX(-50%); font-size: 12px; color: var(--muted); background: #10151a; border: 1px solid #33404d; border-radius: 8px; padding: 2px 10px; }
+  .center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; white-space: nowrap; }
+  .board { display: flex; gap: 4px; justify-content: center; min-height: 30px; }
+  .pot { display: inline-block; font-size: 13px; color: #e8f5ec; margin-top: 8px; background: #10151acc; border: 1px solid #33404d; border-radius: 8px; padding: 3px 10px; }
+  .pot:empty { display: none; }
+  /* 내 핸드: 테이블 밖, 테이블과 버튼 줄 사이 가운데에 박스로 */
+  .bottom { display: flex; gap: 12px; align-items: stretch; min-height: 0; }
+  .hand { align-self: center; display: flex; gap: 6px; min-height: 46px; background: var(--panel); border: 2px solid var(--accent);
+          border-radius: 10px; padding: 8px; }
+  .hand .card.out { transform: none; }  /* 박스 안에서는 내리지 않고 흐리게만 해서 위아래 여백을 맞춘다 */
+  .hand:empty { visibility: hidden; }
+  .hand .card { height: 46px; min-width: 40px; font-size: 25px; padding: 0 7px; border-radius: 6px; }
+  .seat { position: absolute; transform: translate(-50%, -50%); width: 126px; text-align: center; background: var(--panel); border: 2px solid #33404d;
+          border-radius: 9px; padding: 3px 4px; font-size: 12px; line-height: 1.3; transition: opacity .2s; }
+  .seat b { display: block; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .seat .stack { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .seat .held { display: block; color: #111; background: var(--accent); border-radius: 5px; padding: 0 3px; font-weight: 700; white-space: nowrap; }
+  .seat .shown { display: flex; gap: 2px; justify-content: center; margin-top: 2px; }
   .seat.folded { opacity: .4; }
-  .seat .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .seat .pos { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 6px; background: #33404d; color: var(--muted); margin-left: 4px; }
-  .seat .pos.btn { background: #fff; color: #111; }
-  .seat .stack { color: var(--muted); font-variant-numeric: tabular-nums; }
-  .seat .cards { display: flex; gap: 4px; justify-content: center; margin-bottom: 4px; min-height: 52px; }
-  .bet { position: absolute; transform: translate(-50%, -50%); background: #0007; border-radius: 12px; padding: 2px 10px; font-variant-numeric: tabular-nums; color: var(--accent); white-space: nowrap; }
-  .card { width: 40px; height: 56px; border-radius: 6px; background: #fdfdfd; color: #111; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: 700; line-height: 1; box-shadow: 0 2px 4px #0006; }
-  .card.small { width: 34px; height: 48px; font-size: 14px; }
-  .card .suit { font-size: 20px; }
-  .card.red { color: #d22; }
-  .card.back { background: repeating-linear-gradient(45deg, #2c5aa0 0 6px, #234a85 6px 12px); border: 2px solid #fff; }
-  .controls { background: var(--panel); border-radius: 12px; padding: 12px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; align-content: flex-start; min-height: 64px; }
+  .seat.actor { border-color: var(--accent); box-shadow: 0 0 10px #f2c14e88; }
+  .seat.winner { border-color: #2ecc71; box-shadow: 0 0 12px #2ecc7188; }
+  /* 쇼다운 족보: 금색 배지(이름), 족보를 이루는 다섯 장(내 카드는 금색 테두리), 쓰지 않은 내 카드는 내려서 흐리게 */
+  .seat .made { display: block; color: #111; background: var(--accent); border-radius: 5px; padding: 1px 3px; font-weight: 800; font-size: 13px; white-space: nowrap; margin-top: 3px; }
+  .seat .made small { display: block; font-size: 10.5px; font-weight: 600; }
+  .five { display: flex; gap: 2px; justify-content: center; margin-top: 3px; }
+  .five .card.small { height: 20px; min-width: 20px; font-size: 12px; padding: 0 2px; }
+  .card.mine { box-shadow: 0 0 0 2px var(--accent); }
+  .card.out { transform: translateY(7px); opacity: .35; }
+  /* 보드: 다섯 칸. 이긴 족보에 쓰이지 않은 카드는 흐리게, 그 밑 칸에 대신 들어간 핸드 카드. 찹이면 승자 핸드를 양옆에 */
+  .board { align-items: flex-start; gap: 14px; }
+  .board .slots { display: flex; gap: 4px; }
+  .board .slot { display: flex; flex-direction: column; gap: 4px; align-items: center; }
+  .board .card.unused { opacity: .35; }
+  .board .side { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .board .side .row { display: flex; gap: 3px; }
+  .board .who { font-size: 12px; font-weight: 700; color: var(--accent); }
+  .shown { padding-bottom: 7px; }
+  .steps .step .made { color: var(--accent); margin-left: 4px; font-weight: 700; }
+  .seat .won { display: block; color: #fff; background: #1f8a4c; border-radius: 5px; padding: 0 3px; font-weight: 700; white-space: nowrap; margin-top: 2px; }
+  .chip { position: absolute; transform: translate(-50%, -50%); font-size: 12px; font-weight: 700; color: #111; background: #f5f0e1; border-radius: 9px; padding: 0 7px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .chip.allin { background: #c0392b; color: #fff; }
+  /* 이번 스트리트에 각 자리가 마지막으로 한 행동(상용 게임처럼 자리 위 말풍선). 방금 한 행동은 튀어나온다 */
+  .seat .act { position: absolute; left: 50%; bottom: calc(100% + 3px); transform: translateX(-50%); font-size: 11.5px; font-weight: 800; white-space: nowrap;
+               border-radius: 9px; padding: 1px 8px; background: #3a4552; color: #e8f5ec; box-shadow: 0 2px 6px #0008; }
+  .seat .act.call { background: #2e8b57; color: #fff; }
+  .seat .act.raise { background: #c0392b; color: #fff; }
+  .seat .act.fresh { animation: pop .35s ease-out; }
+  @keyframes pop { 0% { transform: translateX(-50%) scale(.4); opacity: 0; } 70% { transform: translateX(-50%) scale(1.15); opacity: 1; } 100% { transform: translateX(-50%) scale(1); } }
+  .button-d { position: absolute; transform: translate(-50%, -50%); width: 20px; height: 20px; border-radius: 50%; background: #fff; color: #111; font-size: 12px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+  .card { display: inline-flex; align-items: center; justify-content: center; height: 30px; min-width: 30px; padding: 0 5px; border-radius: 4px;
+          background: #f4f1ea; color: #111; font-weight: 700; font-size: 17px; line-height: 1; }
+  .card.small { height: 22px; min-width: 22px; padding: 0 3px; font-size: 13px; }
+  .card.red { color: #c0392b; }
+  /* 높이는 늘 액션 두 줄(레이즈 줄 + 사이즈 버튼 줄) 높이로 고정한다. '다음 판'처럼 한 줄일 때도 줄었다 늘었다 하지 않게 */
+  .controls { flex: 1; min-width: 0; height: 6.5em; overflow-y: auto; background: var(--panel); border-radius: 12px; padding: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; align-content: flex-start; }
   .controls .text { flex-basis: 100%; color: var(--muted); }
   button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer; background: #33404d; color: var(--text); }
   button:disabled { opacity: .4; cursor: default; }
-  button.fold { background: #8a2f2f; }
-  button.call { background: #2f6b8a; }
-  button.raise { background: #b5852a; }
+  /* 스팟 문제와 같은 색: 폴드 회색, 체크·콜 초록, 벳·레이즈 빨강 */
+  button.fold { background: #3a4552; }
+  button.call { background: #2e8b57; }
+  button.raise { background: #c0392b; }
   button.primary { background: #2f8a55; }
   .raise-box { display: flex; gap: 6px; align-items: center; }
   .raise-box input[type=number] { width: 100px; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid #33404d; background: #10151a; color: var(--text); }
-  .raise-box input[type=range] { width: 180px; }
+  .raise-box input[type=range] { width: 130px; }
   .presets button { padding: 6px 10px; font-size: 13px; }
   aside { background: var(--panel); padding: 16px; overflow-y: auto; border-left: 1px solid #2a333d; }
   aside h2 { font-size: 14px; color: var(--muted); margin: 0 0 8px; }
-  aside ol { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.7; }
+  /* 이번 판 진행: 스팟 문제의 액션 줄처럼 스트리트 이름(보드)과 액션 칩. 폴드는 흐리게, 벳·레이즈는 빨갛게 */
+  .steps .street { display: flex; gap: 4px; align-items: center; margin: 10px 0 4px; font-size: 12px; font-weight: 700; color: var(--accent); }
+  .steps .street:first-child { margin-top: 0; }
+  .steps .line { display: flex; flex-wrap: wrap; gap: 4px; }
+  .steps .step { font-size: 12px; background: #26303a; border-radius: 7px; padding: 3px 6px; white-space: nowrap; }
+  .steps .step small { color: var(--muted); margin-right: 3px; }
+  .steps .step.fold { color: var(--muted); }
+  .steps .step.raise { background: #5c2620; }
+  .steps .step.win { background: #1f5c3a; }
+  .steps .step.me { box-shadow: 0 0 0 1px var(--accent); }
+  .steps .step .card.small { height: 18px; min-width: 18px; font-size: 11.5px; margin-left: 2px; }
   .key { font-size: 11px; color: var(--muted); margin-left: 4px; }
-  .seat:not(.me) .box { cursor: pointer; }
-  .seat .label { margin-top: 3px; font-size: 12px; color: #111; background: #9fd4ff; border-radius: 6px; padding: 1px 6px; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .seat:not(.me) { cursor: pointer; }
+  .seat .label { margin-top: 2px; font-size: 11px; color: #111; background: #9fd4ff; border-radius: 5px; padding: 0 5px; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .seat .label.empty { background: none; color: var(--muted); }
-  .seat.editing .box { border-color: #9fd4ff; }
+  .seat.editing { border-color: #9fd4ff; }
   .editor { background: #10151a; border: 1px solid #2a333d; border-radius: 10px; padding: 12px; margin-bottom: 16px; }
   .editor h3 { margin: 0 0 8px; font-size: 14px; }
   .editor .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -64,22 +112,32 @@
   .hint { font-size: 12px; color: var(--muted); margin: 0 0 12px; }
   .hint a { color: #9fd4ff; }
   .done { display: flex; gap: 32px; flex-basis: 100%; flex-wrap: wrap; }
-  .done h3 { margin: 0 0 6px; font-size: 14px; color: var(--muted); }
+  /* 대회가 끝난 결과 화면은 한 화면 고정을 풀고 내용 크기대로 펼친다(결과·라벨 표가 길다) */
+  body.finished main { height: auto; overflow: visible; }
+  body.finished .controls { height: auto; overflow: visible; }
+  body.finished .hand { display: none; }
+  .done h3, .tuning h3 { margin: 0 0 6px; font-size: 14px; color: var(--muted); }
+  .tuning { flex-basis: 100%; margin-top: 16px; }
+  .tuning .row { display: flex; gap: 8px; margin-top: 8px; }
   .reveal { border-collapse: collapse; font-size: 14px; }
   .reveal th, .reveal td { padding: 4px 12px; text-align: left; border-bottom: 1px solid #2a333d; }
   .reveal th { color: var(--muted); font-weight: 500; }
   .reveal .hit { color: #6fdc8c; }
   .reveal .miss { color: #ff7b7b; }
   .reveal .partial { color: #f2c94c; }
+  .notice { font-size: 12.5px; background: var(--panel); border: 1px solid #f2c94c; border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; }
+  .notice b { display: block; color: #f2c94c; margin-bottom: 4px; }
+  .notice:empty { display: none; }
 </style>
 </head>
 <body>
 <main>
   <header><h1 id="title">연결 중…</h1><span class="blinds" id="blinds"></span></header>
-  <div class="stage" id="stage"><div class="table"><div class="center"><div class="board" id="board"></div><div class="pot" id="pot"></div></div></div></div>
-  <div class="controls" id="controls"></div>
+  <div class="stage" id="stage"><div class="felt"></div><div class="dealer">딜러</div>
+    <div class="center"><div class="board" id="board"></div><div class="pot" id="pot"></div></div></div>
+  <div class="bottom"><div class="hand" id="hand" title="내 핸드"></div><div class="controls" id="controls"></div></div>
 </main>
-<aside><p class="hint"><a href="/ranges" target="_blank">레인지 표 ↗</a></p><div id="editor"></div><p class="hint">좌석을 누르면 관찰한 성향을 라벨로 붙일 수 있습니다.</p><h2>이번 판 진행</h2><ol id="log"></ol></aside>
+<aside><p class="hint"><a href="/ranges" target="_blank">레인지 표 ↗</a></p><div id="editor"></div><p class="hint">좌석을 누르면 관찰한 성향을 라벨로 붙일 수 있습니다.</p><div class="notice" id="notice"></div><h2>이번 판 진행</h2><div class="steps" id="steps"></div></aside>
 <script>
 const SUITS = { s: "♠", h: "♥", d: "♦", c: "♣" };
 let view = { version: -1 };
@@ -91,76 +149,192 @@ const JOIN = " + ";
 const splitLabel = text => text.split("+").map(part => part.trim()).filter(Boolean);
 
 function card(code, small) {
-  const el = document.createElement("div");
+  // 스팟 문제·레인지 표와 같은 카드(숫자 + 무늬 한 줄)
+  const el = document.createElement("span");
   el.className = "card" + (small ? " small" : "");
-  if (!code) { el.classList.add("back"); return el; }
   const [rank, suit] = code;
   if (suit === "h" || suit === "d") el.classList.add("red");
-  el.innerHTML = `<span>${rank === "T" ? "10" : rank}</span><span class="suit">${SUITS[suit]}</span>`;
+  el.textContent = rank + SUITS[suit];
   return el;
 }
 
-function seatPoint(i, n, me, rx, ry) {
-  // 나를 아래 가운데(90°)에 두고 시계 방향으로 배치한다.
-  const angle = Math.PI / 2 + ((i - me + n) % n) * 2 * Math.PI / n;
-  return [50 + rx * Math.cos(angle), 50 + ry * Math.sin(angle)];
+function outCard(el, made, code) {
+  // 족보에 쓰지 않은 내 카드는 내려서 흐리게
+  if (made && made.unused.includes(code)) { el.classList.add("out"); el.title = "족보에 쓰지 않은 카드"; }
+  return el;
 }
+
+function seatPoint(i, n, me, r) {
+  // 스팟 문제·레인지 표처럼 딜러(위 가운데)를 한 칸으로 치고 n + 1칸에 시계 방향으로 놓는다. 나는 아래 가운데 칸.
+  // seats는 판마다 포지션 순서지만 나를 기준으로 놓으므로 화면에서 각 플레이어 자리는 그대로고 D 버튼만 돈다
+  const bottom = Math.round((n + 1) / 2);
+  const slot = 1 + ((i - me + bottom - 1) % n + n) % n;
+  const angle = -Math.PI / 2 + slot * 2 * Math.PI / (n + 1);
+  return [50 + r * 44 * Math.cos(angle), 50 + r * 41 * Math.sin(angle)];
+}
+
+const bbOf = text => { const m = /\/([\d,]+)/.exec(text || ""); return m ? +m[1].replace(/,/g, "") : 0; };  // "200/400 · BB 앤티 400" → 400
 
 function render() {
   document.getElementById("title").textContent = view.title || "";
   const done = (view.prompt || {}).kind === "done";
   document.getElementById("stage").hidden = done;
+  document.body.classList.toggle("finished", done);
   document.querySelector("main").style.gridTemplateRows = done ? "auto auto" : "";
   document.querySelector("main").style.alignContent = done ? "start" : "";
-  document.getElementById("blinds").textContent = view.blinds ? "블라인드 " + view.blinds : "";
+  const f = view.field;  // 토너먼트: 남은 인원
+  document.getElementById("blinds").textContent = (view.blinds ? "블라인드 " + view.blinds : "") +
+    (f ? ` · 남은 인원 ${f.left}/${f.entries}명 · ITM ${f.paid}위` : "") +
+    (view.unit ? ` · 최소 칩 ${view.unit.toLocaleString()}` : "");
+  const notice = document.getElementById("notice");  // 컬러업(칩 레이스) 결과: 첫 줄은 제목
+  notice.replaceChildren(...(view.notice || []).map((line, i) => {
+    const el = document.createElement(i ? "div" : "b"); el.textContent = line; return el;
+  }));
   const stage = document.getElementById("stage");
-  stage.querySelectorAll(".seat, .bet").forEach(el => el.remove());
+  stage.querySelectorAll(".seat, .chip, .button-d").forEach(el => el.remove());
+  const bb = bbOf(view.blinds);
   const board = document.getElementById("board");
-  board.replaceChildren(...(view.board || []).map(c => card(c)));
+  // 쇼다운: 팟을 가져간 사람의 족보에 쓰이지 않은 보드 카드는 흐리게 두고, 대신 들어간 핸드 카드를 그 바로 밑 칸에 놓는다
+  // (K 9 Q 7 5 위에, Q 밑에 8, 5 밑에 4). 찹(다섯 장 끝수가 같은 승자들)이면 승자마다 이름과 핸드를 보드 양옆에 나란히 놓고,
+  // 보드 그대로 찹이면 놓을 핸드가 없다. 사이드팟으로 족보가 다른 승자가 여럿이면 가장 많이 가져간 사람 기준이다.
+  const ranksOf = made => made.best.map(c => c[0]).join("");
+  const winners = (view.seats || []).filter(s => s.made && s.won).sort((a, b) => b.won - a.won);
+  const winner = winners[0];
+  const tied = winner ? winners.filter(s => ranksOf(s.made) === ranksOf(winner.made)) : [];
+  const onBoard = view.board || [];
+  const liftedOf = s => s.made.best.filter(c => !onBoard.includes(c));
+  const unused = winner ? onBoard.filter(c => !winner.made.best.includes(c)) : [];
+  const under = tied.length === 1 ? Object.fromEntries(unused.map((c, k) => [c, liftedOf(winner)[k]])) : {};
+  const slots = document.createElement("div");
+  slots.className = "slots";
+  onBoard.forEach(c => {
+    const slot = document.createElement("div");
+    slot.className = "slot";
+    const el = card(c);
+    if (unused.includes(c)) { el.classList.add("unused"); el.title = "이긴 족보에 쓰이지 않은 카드"; }
+    slot.append(el);
+    if (under[c]) {
+      const below = card(under[c]);
+      below.classList.add("mine");
+      below.title = `${winner.name}의 핸드 카드`;
+      slot.append(below);
+    }
+    slots.append(slot);
+  });
+  const side = s => {  // 찹: 승자 이름과 족보에 들어간 핸드 카드
+    const box = document.createElement("div");
+    box.className = "side";
+    box.append(Object.assign(document.createElement("span"), { className: "who", textContent: s.name }));
+    const row = document.createElement("div");
+    row.className = "row";
+    liftedOf(s).forEach(c => { const el = card(c); el.classList.add("mine"); row.append(el); });
+    box.append(row);
+    return box;
+  };
+  const chops = tied.length > 1 ? tied.filter(s => liftedOf(s).length) : [];
+  board.replaceChildren(...chops.filter((_, k) => k % 2 === 1).map(side), slots, ...chops.filter((_, k) => k % 2 === 0).map(side));
   const pot = document.getElementById("pot");
-  if (view.winners && view.winners.length && !view.pot) pot.textContent = "팟 획득: " + view.winners.join(", ");
+  const chop = tied.length > 1 ? ` · ${winner.made.used === "보드 그대로" ? "보드 찹" : "찹"}: ${tied.map(s => s.name).join(", ")} (${winner.made.name})` : "";
+  if (view.winners && view.winners.length && !view.pot) pot.textContent = "팟 획득: " + view.winners.join(", ") + chop;
   else pot.textContent = view.seats ? "팟 " + view.pot.toLocaleString() : "";
 
   const seats = view.seats || [];
   const me = seats.findIndex(s => s.me);
+  const mine = me >= 0 ? seats[me].cards : null;
+  const hand = document.getElementById("hand");
+  const myMade = me >= 0 ? seats[me].made : null;  // 쇼다운에서만 있다
+  hand.replaceChildren(...(mine ? mine.map(c => outCard(card(c), myMade, c)) : []));
+  const place = (el, [x, y]) => { el.style.left = x + "%"; el.style.top = y + "%"; stage.append(el); };
+  // 이번 스트리트에서 자리마다 마지막 행동(공개·팟 획득은 자리에 따로 보인다)
+  const acts = {};
+  (view.steps || []).forEach(st => {
+    if (st.kind === "street") Object.keys(acts).forEach(k => delete acts[k]);
+    else if (["fold", "call", "raise"].includes(st.kind) && st.seat !== undefined) acts[st.seat] = st;
+  });
   seats.forEach((s, i) => {
-    const [x, y] = seatPoint(i, seats.length, me, 44, 42);
     const el = document.createElement("div");
-    el.className = "seat" + (s.actor ? " actor" : "") + (s.me ? " me" : "") + (s.folded ? " folded" : "") + (s.name === editing ? " editing" : "");
-    el.style.left = x + "%"; el.style.top = y + "%";
-    const cards = document.createElement("div");
-    cards.className = "cards";
-    if (!s.folded || s.cards) (s.cards || [null, null]).forEach(c => cards.append(card(c, true)));
-    const box = document.createElement("div");
-    box.className = "box";
-    const btn = s.position.startsWith("BTN") ? " btn" : "";
-    box.innerHTML = `<div class="name">${s.name}<span class="pos${btn}">${s.position}</span></div><div class="stack">${s.stack.toLocaleString()}</div>`;
-    if (!s.me) {
+    el.dataset.i = i;
+    el.className = "seat" + (s.actor ? " actor" : "") + (s.me ? " me" : "") + (s.folded ? " folded" : "") + (s.name === editing ? " editing" : "") + (s.won ? " winner" : "");
+    const name = document.createElement("b");
+    name.textContent = `${s.name} · ${s.position}`;
+    const stack = document.createElement("span");
+    stack.className = "stack";
+    stack.textContent = s.stack.toLocaleString() + (bb ? ` · ${+(s.stack / bb).toFixed(1)}BB` : "");
+    el.append(name, stack);
+    if (s.made) {  // 쇼다운 족보
+      const made = Object.assign(document.createElement("span"), { className: "made", textContent: s.made.name });
+      made.append(Object.assign(document.createElement("small"), { textContent: s.made.used }));
+      const five = document.createElement("div");
+      five.className = "five";
+      s.made.best.forEach(c => { const el = card(c, true); if ((s.cards || []).includes(c)) el.classList.add("mine"); five.append(el); });
+      el.append(made, five);
+    }
+    if (s.won) el.append(Object.assign(document.createElement("span"), {  // 팟을 가져간 자리
+      className: "won", textContent: "팟 +" + (bb ? `${+(s.won / bb).toFixed(1)}BB` : s.won.toLocaleString()) }));  // 칩 수는 가운데 "팟 획득"에 나온다
+    if (s.me) {
+      el.append(Object.assign(document.createElement("span"), { className: "held", textContent: "나" }));
+    } else {
+      if (s.cards) {  // 쇼다운에서 보인 카드
+        const shown = document.createElement("div");
+        shown.className = "shown";
+        s.cards.forEach(c => shown.append(outCard(card(c, true), s.made, c)));
+        el.append(shown);
+      }
       const label = (view.labels || {})[s.name];
       const tag = document.createElement("div");
       tag.className = "label" + (label ? "" : " empty");
       tag.textContent = label || "+ 라벨";
-      box.append(tag);
-      box.onclick = () => { editing = s.name; draft = label || ""; showRare = false; render(); };
+      el.append(tag);
+      el.onclick = () => { editing = s.name; draft = label || ""; showRare = false; render(); };
     }
-    el.append(cards, box);
-    stage.append(el);
+    if (acts[i] && !s.won) {
+      const act = acts[i];
+      el.append(Object.assign(document.createElement("span"), { className: `act ${act.kind}` + (i === fresh ? " fresh" : ""), textContent: act.text }));
+    }
+    place(el, seatPoint(i, seats.length, me, 1));
     if (s.bet) {
-      const [bx, by] = seatPoint(i, seats.length, me, 27, 23);
-      const bet = document.createElement("div");
-      bet.className = "bet"; bet.style.left = bx + "%"; bet.style.top = by + "%";
-      bet.textContent = s.bet.toLocaleString();
-      stage.append(bet);
+      const chip = document.createElement("span");
+      chip.dataset.i = i;
+      chip.className = "chip" + (s.stack === 0 ? " allin" : "");
+      chip.textContent = (s.stack === 0 ? "올인 " : "") + s.bet.toLocaleString();
+      place(chip, seatPoint(i, seats.length, me, 0.55));
+    }
+    if (s.position.startsWith("BTN")) {
+      const [bx, by] = seatPoint(i, seats.length, me, 0.72);
+      place(Object.assign(document.createElement("span"), { className: "button-d", textContent: "D" }), [bx - 6, by]);
     }
   });
 
-  document.getElementById("log").replaceChildren(...(view.log || []).map(line => {
-    const li = document.createElement("li"); li.textContent = line; return li;
-  }));
+  renderSteps();
   renderEditor();
   const aside = document.querySelector("aside");
   aside.scrollTop = aside.scrollHeight;
   renderControls();
+}
+
+function renderSteps() {
+  // 스트리트마다 제목(보드 카드)과 액션 칩 한 줄
+  const box = document.getElementById("steps");
+  box.replaceChildren();
+  let line = null;
+  (view.steps || []).forEach(st => {
+    if (st.kind === "street") {
+      const head = document.createElement("div");
+      head.className = "street";
+      head.append(st.text, ...(st.cards || []).map(c => card(c, true)));
+      line = document.createElement("div");
+      line.className = "line";
+      box.append(head, line);
+      return;
+    }
+    const chip = document.createElement("span");
+    chip.className = `step ${st.kind}` + (st.me ? " me" : "");
+    const pos = document.createElement("small");
+    pos.textContent = st.position;
+    chip.append(pos, `${st.name} ${st.text}`, ...(st.cards || []).map(c => card(c, true)));
+    if (st.made) chip.append(Object.assign(document.createElement("span"), { className: "made", textContent: st.made.text }));
+    line.append(chip);
+  });
 }
 
 function button(label, cls, text, key) {
@@ -192,7 +366,8 @@ function renderControls() {
       const base = me.bet + p.to_call;  // 콜한 뒤 기준
       const presets = document.createElement("div");
       presets.className = "presets";
-      [["최소", p.min_raise], ["½팟", base + (view.pot + p.to_call) / 2], ["팟", base + view.pot + p.to_call], ["올인", p.max_raise]].forEach(([label, v]) => {
+      const pots = [25, 33, 50, 66, 75, 100, 125, 150].map(pct => [`${pct}%`, base + (view.pot + p.to_call) * pct / 100]);  // 콜한 뒤 팟의 %
+      [["최소", p.min_raise], ...pots, ["올인", p.max_raise]].forEach(([label, v]) => {
         const b = document.createElement("button");
         b.textContent = label; b.disabled = pending;
         b.onclick = () => { num.value = range.value = clamp(v); };
@@ -210,7 +385,7 @@ function renderControls() {
     box.append(button("다음 판", "primary", "next", "Enter"));
   } else if (p.kind === "done") {
     const t = document.createElement("div"); t.className = "text";
-    t.textContent = "대회가 끝났습니다. 터미널에서 Enter를 누르면 기록을 저장하고 종료합니다.";
+    t.textContent = "대회가 끝났습니다. 터미널에서 답하면(누수 조정 y/N 또는 Enter) 기록을 저장하고 종료합니다.";
     const ul = document.createElement("ul");
     ul.style.listStyle = "none"; ul.style.padding = "0"; ul.style.margin = "0";
     (view.results || []).forEach(line => { const li = document.createElement("li"); li.textContent = line; ul.append(li); });
@@ -221,10 +396,46 @@ function renderControls() {
     standings.append(ul);
     done.append(standings, revealTable());
     box.append(t, done);
+    if (view.tuning) box.append(tuningPanel(view.tuning));
   } else {
-    const t = document.createElement("div"); t.className = "text"; t.textContent = "다른 테이블이 진행 중입니다…";
+    const t = document.createElement("div"); t.className = "text"; t.textContent = p.kind === "replay" ? "진행 중…" : "다른 테이블이 진행 중입니다…";
     box.append(t);
   }
+}
+
+function tag(name, props = {}, ...children) {
+  const node = Object.assign(document.createElement(name), props);
+  node.append(...children);
+  return node;
+}
+let tuningChoice = "", tuningKeys = null;  // 게임 끝 누수 조정 제안에 고른 것(반영·건너뛰기). 화면을 다시 그려도 유지한다
+document.addEventListener("keydown", e => tuningKeys && tuningKeys(e));  // Y·N 키로도 고른다
+function tuningPanel(t) {
+  // 누수별 실수 수(이번 게임, 최근 게임들)와 퀴즈 비중·상대 구성 변화. 반영하면 records/tuning.json에 저장한다
+  const wrap = tag("div", { className: "tuning" }, tag("h3", {}, `누수 조정 제안 (최근 ${t.games}게임)`));
+  const table = (head, rows) => tag("table", { className: "reveal" },
+    tag("tr", {}, ...head.map(h => tag("th", {}, h))), ...rows.map(r => tag("tr", {}, ...r.map(c => tag("td", {}, String(c))))));
+  const arrow = (a, b) => a === null ? `${b}%` : a === b ? `${b}%` : `${a}% → ${b}%`;
+  wrap.append(table(["누수 스팟", "이번 게임 실수", "최근 실수", "퀴즈 비중"],
+    t.leaks.map(l => [l.label, l.game, l.recent, arrow(l.quiz_old, l.quiz_new)])));
+  if (t.lineup) {
+    const changed = t.lineup.filter(r => r.old !== r.new);
+    wrap.append(tag("p", { className: "hint" }, `다음 게임 상대 구성 (포스트플랍 벳에 ${t.overfold ? "더 접는" : "덜 접는"} 쪽):`),
+      changed.length ? table(["성향", "자리"], changed.map(r => [r.style, `${r.old} → ${r.new}`])) : tag("p", { className: "hint" }, "바뀌는 자리가 없습니다"));
+  }
+  if (tuningChoice) {
+    wrap.append(tag("p", { className: "hint" }, tuningChoice === "applied" ? "반영했습니다. 퀴즈와 다음 게임부터 따릅니다." : "건너뛰었습니다. 지금 설정을 그대로 씁니다."));
+  } else {
+    const choose = async (apply) => {
+      await fetch("/tuning", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apply }) });
+      tuningChoice = apply ? "applied" : "skipped";
+      wrap.replaceWith(tuningPanel(t));
+    };
+    wrap.append(tag("div", { className: "row" }, tag("button", { className: "primary", onclick: () => choose(true) }, "반영 (Y)"),
+      tag("button", { onclick: () => choose(false) }, "건너뛰기 (N)")));
+    tuningKeys = e => { if (!tuningChoice && "yn".includes(e.key.toLowerCase()) && e.target.tagName !== "INPUT") choose(e.key.toLowerCase() === "y"); };
+  }
+  return wrap;
 }
 
 function revealTable() {
@@ -323,10 +534,77 @@ async function send(text) {
   await fetch("/answer", { method: "POST", body: JSON.stringify({ version: view.version, text }) });
 }
 
+// 행동 재생: 봇들은 내 차례 사이에 한꺼번에 행동하므로, 새로 생긴 진행(steps)을 하나씩 화면에 다시 그린다.
+// 자리마다 행동 말풍선, 콜·레이즈는 칩이 자리에서 앞으로 날아가고, 스트리트가 바뀌면 칩이 팟으로 모인 뒤 보드가 깔린다.
+let fresh = -1;  // 방금 행동한 자리(말풍선이 튀어나온다)
+const PACE = { fold: 450, call: 650, raise: 750, show: 700, street: 750 };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function frameAt(next, k) {  // next 판에서 처음 k개 진행까지만 일어난 화면
+  const st0 = next.steps[0];
+  const seats = next.seats.map((s, i) => ({ ...s, stack: st0.stacks[i], bet: st0.bets[i], folded: false, actor: false, won: 0, made: null,
+                                            cards: s.me ? s.cards : null }));
+  let board = [];
+  next.steps.slice(0, k).forEach(st => {
+    if (st.kind === "street" && st.cards) { board = board.concat(st.cards); seats.forEach(s => s.bet = 0); }
+    else if (st.kind === "fold") seats[st.seat].folded = true;
+    else if (st.kind === "call" || st.kind === "raise") Object.assign(seats[st.seat], { stack: st.stack, bet: st.bet });
+    else if (st.kind === "show" && st.cards) seats[st.seat].cards = st.cards;
+  });
+  const pot = seats.reduce((sum, s, i) => sum + st0.starting[i] - s.stack, 0);
+  return { ...next, seats, board, pot, winners: [], steps: next.steps.slice(0, k), prompt: { kind: "replay" } };
+}
+
+function fly(el, from, ms) {  // el을 화면 좌표 from(px)에서 제자리로
+  const to = el.getBoundingClientRect();
+  const base = getComputedStyle(el).transform;
+  el.animate([{ transform: `translate(${from.x - to.x - to.width / 2}px, ${from.y - to.y - to.height / 2}px) ${base}`, opacity: .4 },
+              { transform: base, opacity: 1 }], { duration: ms, easing: "ease-out" });
+}
+const center = el => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+
+async function replay(old, next) {
+  const steps = next.steps || [], prev = old.steps || [];
+  if (old.version < 0 || !steps.length || !steps[0].starting || !next.seats) return;
+  const same = prev.length && prev.length <= steps.length && JSON.stringify(prev) === JSON.stringify(steps.slice(0, prev.length));
+  const start = same ? prev.length + 1 : 1;  // 새로 생긴 진행부터. 새 판이면 블라인드를 낸 화면부터
+  const stage = document.getElementById("stage");
+  for (let k = start; k <= steps.length; k++) {
+    const st = steps[k - 1];
+    if (st.kind === "win") break;  // 팟 획득은 마지막 화면이 보여 준다
+    if (k > start && st.kind === "street") {  // 칩을 팟으로 모은다
+      const pot = center(document.getElementById("pot").textContent ? document.getElementById("pot") : document.getElementById("board"));
+      stage.querySelectorAll(".chip").forEach(c => { const r = center(c);
+        c.animate([{ transform: "translate(-50%, -50%)" }, { transform: `translate(calc(-50% + ${pot.x - r.x}px), calc(-50% + ${pot.y - r.y}px))`, opacity: 0 }],
+                  { duration: 300, easing: "ease-in", fill: "forwards" }); });
+      await sleep(300);
+    }
+    fresh = st.seat ?? -1;
+    view = frameAt(next, k);
+    if (st.seat !== undefined) view.seats[st.seat].actor = true;
+    render();
+    const seat = stage.querySelector(`.seat[data-i="${st.seat}"]`);
+    if ((st.kind === "call" || st.kind === "raise") && seat) {
+      const chip = stage.querySelector(`.chip[data-i="${st.seat}"]`);
+      if (chip) fly(chip, center(seat), 380);
+    } else if (st.kind === "fold" && seat) {
+      seat.animate([{ opacity: 1, filter: "none" }, { opacity: .4, filter: "grayscale(1)" }], { duration: 350 });
+    } else if (st.kind === "street" && st.cards && k > 1) {
+      const cards = [...document.querySelectorAll("#board .slot")].slice(-st.cards.length);
+      cards.forEach((c, j) => c.animate([{ transform: "translateY(-24px) rotateY(90deg)", opacity: 0 }, { transform: "none", opacity: 1 }],
+                                        { duration: 320, delay: j * 120, easing: "ease-out", fill: "backwards" }));
+    } else if (st.kind === "show" && seat) {
+      seat.querySelectorAll(".shown .card").forEach((c, j) => c.animate([{ transform: "rotateY(90deg)" }, { transform: "none" }], { duration: 300, delay: j * 100, fill: "backwards" }));
+    }
+    await sleep(st.me && st.kind !== "show" ? 250 : PACE[st.kind] || 500);  // 내 행동은 짧게
+  }
+  fresh = -1;
+}
+
 async function poll() {
   try {
     const next = await (await fetch("/view")).json();
-    if (next.version !== view.version) { view = next; pending = false; render(); }
+    if (next.version !== view.version) { const old = view; await replay(old, next); view = next; pending = false; render(); }
     else if (JSON.stringify(next.labels) !== JSON.stringify(view.labels) && editing === null) { view.labels = next.labels; render(); }
   } catch (e) {}
   setTimeout(poll, 250);

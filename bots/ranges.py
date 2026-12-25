@@ -115,6 +115,24 @@ def percent(hands) -> float:
     return 100 * sum(map(combos, hands)) / 1326
 
 
+# 오픈했다가 3벳을 받으면 자기 오픈 레인지의 이만큼(콤보 기준, 4벳 포함)을 계속 간다. 키는 3벳한 사람 대비 포지션(가정값:
+# 솔버에서 오프너는 3벳에 대략 40~50%를 접는다). 자리별 표 vs_3bet.<자리>.IP·OOP를 만들어 봇과 레인지 표가 같이 쓴다.
+VS_3BET_CONTINUE = {"IP": 0.6, "OOP": 0.5}
+for _seat, _text in RANGES["open"].items():
+    RANGES["vs_3bet"][_seat] = {}
+    for _side, _share in VS_3BET_CONTINUE.items():
+        _base = RANGES["vs_3bet"][_side]
+        _four = parse(_base["raise"])
+        _call = scale(parse(_text), _share) - _four
+        RANGES["vs_3bet"][_seat][_side] = {"raise": _base["raise"], "bluff": _base["bluff"],
+                                           "call": ", ".join(sorted(_call, key=ORDER.index))}
+
+
+def vs_3bet_key(opener: str, side: str) -> str:
+    """오픈한 자리(opener)가 3벳을 받았을 때 쓰는 vs_3bet 표. 오픈 표에 없는 자리(BB 아이솔레이션 등)는 공통 표다."""
+    return f"{opener}.{side}" if opener in RANGES["open"] else side
+
+
 if __name__ == "__main__":
     import threading
     import webbrowser

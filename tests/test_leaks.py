@@ -11,7 +11,7 @@ import unittest
 
 from pokerkit import HandHistory
 
-from analysis.leaks import analyze
+from analysis.leaks import analyze, drill_weights
 from simulations.hand import chip_divmod
 
 HEADER = """variant = 'NT'
@@ -105,3 +105,30 @@ class BetSizeAndDelayedCbetTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DrillWeightsTest(unittest.TestCase):
+    """스팟 문제가 더 자주 낼 누수의 실수 수."""
+
+    def test_counts_mistakes(self):
+        hands = [
+            # A(SB)가 콜러 없는 C의 오픈에 플랫(실수), 플랍 체크콜 뒤 턴에 노메이드(2c3d)로 C 앞에서 먼저 벳(실수)
+            hand("'p3 cbr 500', 'p4 f', 'p1 cc', 'p2 f', 'd db KcQd9h', 'p1 cc', 'p3 cbr 600', 'p1 cc', "
+                 "'d db 8s', 'p1 cbr 1000', 'p3 f'"),
+            # C가 오픈했다가 3벳에 폴드(1판). 기회 2번 중 1번은 접어도 된다
+            hand(HANDS[0]),
+            hand("'p3 cbr 600', 'p4 cbr 1800', 'p1 f', 'p2 f', 'p3 cc', 'd db KcQd9h', 'p3 cc', 'p4 cc', "
+                 "'d db 2s', 'p3 cc', 'p4 cc', 'd db Th', 'p3 cc', 'p4 cc', 'p3 sm 7c8d', 'p4 sm AsAh'"),
+        ]
+        weights = drill_weights(hands, "A")
+        self.assertEqual((weights["sb_open"], weights["lead"]), (1, 1))
+        self.assertAlmostEqual(weights["facing_bet"], 600 / 1800)  # 플랍 벳(팟 1200에 600)에 콜: 허용 폴드 1/3만큼 덜 접었다
+        self.assertEqual(drill_weights(hands, "C")["vs_3bet"], 0.0)
+        self.assertEqual(drill_weights(hands[1:2], "C")["vs_3bet"], 0.5)
+
+    def test_river_bluff_into_caller(self):
+        # A(SB)가 플랍 벳을 콜받고, 리버에 노메이드(2c3d)로 팟 1600에 1200을 벳해 콜받았다: 본전이면 4/7까지 콜받아도 된다
+        bluff = hand("'p3 f', 'p4 f', 'p1 cbr 400', 'p2 cc', 'd db KcQd9h', 'p1 cbr 400', 'p2 cc', 'd db 8s', 'p1 cc', 'p2 cc', "
+                     "'d db Th', 'p1 cbr 1200', 'p2 cc', 'p1 sm 2c3d', 'p2 sm 4h5s'")
+        self.assertAlmostEqual(drill_weights([bluff], "A")["river_bluff"], 1 - 1600 / 2800)
+        self.assertEqual(drill_weights([bluff], "B")["river_bluff"], 0)

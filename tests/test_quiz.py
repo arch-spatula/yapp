@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from simulations import quiz
+from simulations import postflop, quiz
 
 
 class QuizTest(unittest.TestCase):
@@ -27,6 +27,38 @@ class QuizTest(unittest.TestCase):
                 self.assertIn(spot["street"], ("플랍", "턴", "리버"))
                 self.assertIsNotNone(spot["answer"]["category"])
 
+    def test_short_spots_are_push_fold_preflop(self):
+        # 푸시폴드만: 이 테이블 모든 스택이 10BB 이하라 프리플랍 푸시폴드 문제만 나온다
+        for seed in range(4):
+            spot = quiz.make_spot(seed, short=True)
+            self.assertEqual(spot["board"], [])
+            self.assertIn("푸시폴드", spot["depth_label"])
+            self.assertTrue(all(2 <= v <= 10 for v in spot["state"]["base"]["stacks"].values()))
+
+    def test_leak_spots(self):
+        # 누수 연습: 실수가 있는 누수만, 그 스팟에서 문제가 나온다(이름은 spot["leak"])
+        old = quiz.LEAK_SHARE
+        quiz.LEAK_SHARE = 1
+        try:
+            for key, check in [("sb_open", lambda s: s["hero"] == "SB" and s["spot"] == "오픈을 받음"),
+                               ("vs_3bet", lambda s: s["spot"].startswith("3벳을 받음")),  # 올인 3벳도 3벳이다
+                               ("lead", lambda s: s["street"] in ("턴", "리버") and "f" not in {c["token"] for c in s["choices"]})]:
+                spot = quiz.make_spot(0, leaks={key: 2, "facing_bet": 0})
+                self.assertEqual(spot["leak"], quiz.DRILLS[key])
+                self.assertTrue(check(spot), (key, spot["hero"], spot["street"], spot["spot"]))
+        finally:
+            quiz.LEAK_SHARE = old
+        self.assertNotIn("leak", quiz.make_spot(0, short=True, leaks={"sb_open": 3}))  # 푸시폴드만이면 누수 연습을 하지 않는다
+
+    def test_river_bluff_spot(self):
+        # 리버에서 벳을 받지 않았고, 포스트플랍에서 내 벳을 누가 콜했다
+        data = {"actor": "BTN", "street": "리버", "options": [{"token": "x"}, {"token": "b5"}], "history": [],
+                "post_history": [{"seat": "BB", "token": "x", "street": "플랍"}, {"seat": "BTN", "token": "b3", "street": "플랍"},
+                                 {"seat": "BB", "token": "c", "street": "플랍"}, {"seat": "BB", "token": "x", "street": "리버"}]}
+        self.assertTrue(quiz.drill_spot("river_bluff", data))
+        self.assertFalse(quiz.drill_spot("river_bluff", dict(data, actor="BB")))  # BB는 콜한 쪽이다
+        self.assertFalse(quiz.drill_spot("river_bluff", dict(data, street="턴")))
+
     def test_statements_match_the_answer(self):
         for seed in range(10):
             spot = quiz.make_spot(seed)
@@ -36,6 +68,9 @@ class QuizTest(unittest.TestCase):
                     self.assertEqual(s["truth"], s["text"][4:] in a["texture"], s["text"])
                 if s["text"].startswith("내 핸드: "):
                     self.assertEqual(s["truth"], s["text"][6:] == a["category"], s["text"])
+                if "어드밴티지가" in s["text"]:  # 해설에 보이는 판정과 같다
+                    key = "range" if s["text"].startswith("레인지") else "nut"
+                    self.assertEqual(s["truth"], a["advantage"][key] == ("me" if "나에게" in s["text"] else "opp"), s["text"])
                 if s["group"] == "벳·레이즈 이유" and s["text"].startswith(("밸류", "블러프", "세미 블러프")) and s["truth"]:
                     self.assertEqual(a["best"], "aggr")  # 벳·레이즈 유형은 정답이 공격일 때만 참
                 if s["group"] == "콜·체크 이유" and s["truth"]:
@@ -52,6 +87,36 @@ class QuizTest(unittest.TestCase):
         self.assertTrue(tags["프리 카드를 보는 체크(드로우)"])
         self.assertFalse(tags["포기 체크(맞은 게 없음)"])
         self.assertTrue(tags["내 핸드: 드로우"])
+
+    def test_range_and_nut_advantage(self):
+        # CO 오픈, BB 콜. A♠K♦2♣은 CO가 레인지·넛 모두 유리, 7♥6♥5♣은 에퀴티는 비슷하고 넛은 BB(나)가 유리
+        def tags(board):
+            data = quiz.range_view("size=6&start=50&line=f,f,r,f,f,c&board=" + ",".join(board))
+            self.assertEqual(data["actor"], "BB")
+            return {text: ok for _, text, ok in quiz.statements(data, "76s", "7s6s", board, "passive", {"raise": 0.0, "call": 1.0})}
+        high = tags(["As", "Kd", "2c"])
+        self.assertTrue(high["레인지 어드밴티지가 상대에게 있음"])
+        self.assertTrue(high["넛 어드밴티지가 상대에게 있음"])
+        self.assertFalse(high["레인지 어드밴티지가 나에게 있음"])
+        low = tags(["7h", "6h", "5c"])
+        self.assertTrue(low["넛 어드밴티지가 나에게 있음"])
+        self.assertFalse(low["레인지 어드밴티지가 나에게 있음"])
+        self.assertFalse(low["레인지 어드밴티지가 상대에게 있음"])
+
+    def test_big_bets_need_nut_advantage_and_size_is_graded_by_its_own_frequency(self):
+        # CO 오픈, BB 콜, 8♠7♦2♣ BB 체크. 넛 어드밴티지는 BB(셋·투페어가 많다)라 CO는 팟보다 큰 벳을 추천받지 않는다
+        base = {"size": 6, "start": 50, "info": {}}
+        line, board, post = ["f", "f", "r", "f", "f", "c"], ["8s", "7d", "2c"], ["x"]
+        data = quiz.range_view(quiz.query(base, line, board, post))
+        self.assertEqual(data["advantage"]["nut"], "opp")
+        best = next(z for z in data["bet_sizes"] if z["best"])
+        self.assertNotIn("150%", best["label"])
+        self.assertTrue(all("넛 어드밴티지 없음" in z["label"] for z in data["bet_sizes"] if "150%" in z["label"] or "올인" in z["label"]))
+        # A♠K♥(투오버)로 25%를 고르면 그 크기의 빈도로 채점한다: 25%로 걸 때 AK는 벳이 더 많다
+        spot = quiz.hero_spot(random.Random(0), base, line, board, post, data, "AsKh")
+        small = next(c["token"] for c in spot["choices"] if "25%" in c["label"])
+        f = spot["answer"]["size_freq"][small]
+        self.assertGreater(f["aggr"], f["passive"])
 
     def test_set_mining_only_when_the_call_is_cheap(self):
         def truth(line, start, cls="55", combo="5h5d"):
@@ -123,6 +188,47 @@ class QuizTest(unittest.TestCase):
         end = quiz.hand_act(quiz.make_spot(4)["state"], "f")
         self.assertTrue(end["end"])
         self.assertIn("폴드", end["spot"])
+
+    def test_opponents_are_tagged_and_the_tag_changes_the_answer(self):
+        base = quiz.make_base(random.Random(3))
+        self.assertNotIn(base["hero"], base["reads"])  # 나는 기준(균형)
+        self.assertEqual(set(base["reads"]) | {base["hero"]}, set(base["stacks"]))
+        self.assertTrue(set(base["reads"].values()) <= set(quiz.TAGS))
+        self.assertIn("lock=", quiz.query(base, [], [], []))
+        for seed in range(3):
+            spot = quiz.make_spot(seed)
+            seats = {x["name"]: x for x in spot["seats"]}
+            self.assertEqual(seats[spot["hero"]]["read"], "BASELINE")
+            self.assertTrue(all(x["read"] in quiz.TAGS for n, x in seats.items() if n != spot["hero"]))
+        # BTN 오픈을 BB가 A9o로 받는다: 레크의 오픈(좁다)에는 덜 디펜스하고, 레귤러의 오픈에는 다 디펜스한다
+        rec = quiz.range_view("size=6&start=50&line=f,f,f,r,f&lock=BTN:REC")["strategy"]["A9o"]
+        reg = quiz.range_view("size=6&start=50&line=f,f,f,r,f&lock=BTN:REG")["strategy"]["A9o"]
+        self.assertLess(rec["call"], reg["call"])
+
+    def test_postflop_exploits_follow_the_tag(self):
+        # BTN 오픈, BB 콜, K♠7♦2♣
+        line = "size=6&start=50&line=f,f,f,r,f,c&board=Ks,7d,2c"
+        # BB(나)가 체크하고 BTN이 50% 벳: 닛의 벳(블러프가 적다)에는 기준 상대보다 76s를 더 접는다
+        base = quiz.range_view(line + "&post=x,b2.8")["strategy"]["76s"]["call"]
+        nit = quiz.range_view(line + "&post=x,b2.8&lock=BTN:NIT")
+        self.assertLess(nit["strategy"]["76s"]["call"], base - 0.2)
+        self.assertLess(nit["leans"]["BTN"][0], 1)
+        # BB가 체크하고 BTN(나)이 벳: 스테이션에는 블러프(65s)를 줄이고 얇은 밸류(AQo)를 더 건다, 닛에는 블러프(JTs)를 늘린다
+        mine = {r: quiz.range_view(line + "&post=x" + (f"&lock=BB:{r}" if r else ""))["strategy"] for r in ("", "STATION", "NIT")}
+        self.assertLess(mine["STATION"]["65s"]["raise"], mine[""]["65s"]["raise"] - 0.3)
+        self.assertGreater(mine["STATION"]["AQo"]["raise"], mine[""]["AQo"]["raise"] + 0.3)
+        self.assertGreater(mine["NIT"]["JTs"]["raise"], mine[""]["JTs"]["raise"] + 0.3)
+
+    def test_lean_moves_bluffs_and_thin_value(self):
+        strategy = {"bluff": (0.6, 0.4), "thin": (0.5, 0.5), "nuts": (0.9, 0.1)}
+        equity = {"bluff": 0.2, "thin": 0.55, "nuts": 0.9}
+        self.assertEqual(quiz.NO_LEAN, (1.0, 0.0, 0.0))
+        tight = postflop.lean(strategy, {"bluff"}, False, (0.5, -0.2, 1.0), equity)
+        self.assertEqual(tight["bluff"], (0.3, 0.7))  # 블러프 반, 남는 몫은 체크
+        self.assertEqual(tight["thin"], (0.0, 1.0))  # 밸류 기준이 높으면 얇은 밸류는 체크
+        self.assertEqual(tight["nuts"], (0.9, 0.1))
+        sticky = postflop.lean({"thin": (0.0, 0.5)}, set(), True, (1.0, 0.6, 0.0), equity)
+        self.assertEqual(sticky["thin"], (0.0, 0.8))  # 접을 몫 0.5의 60%를 콜로
 
     def test_tournament_phases(self):
         import random

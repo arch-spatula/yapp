@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>yapp 레인지 표</title>
 <style>
-  :root { --bg: #14181d; --panel: #1d232b; --text: #e8edf2; --muted: #93a1b0; --raise: #c0392b; --bluff: #e67e22; --call: #2e8b57; --fold: #232a33; --accent: #f2c14e;
+  :root { --bg: #14181d; --panel: #1d232b; --text: #e8edf2; --muted: #93a1b0; --raise: #c0392b; --bluff: #e67e22; --jam: #7b1d14; --jam-bluff: #a14f0c; --call: #2e8b57; --fold: #232a33; --accent: #f2c14e;
           --c-strong: #c0392b; --c-top: #e67e22; --c-pair: #d4ac0d; --c-draw: #2e86c1; --c-air: #3a4552; }
   * { box-sizing: border-box; }
   /* 스크롤 없이 한 화면: 왼쪽에 경기 조건·라이브 테이블, 가운데에 액션 트리와 창 높이에 맞춘 표, 오른쪽에 보드 */
@@ -60,7 +60,7 @@
   .options .card-pick { font-size: 14px; font-weight: 700; padding: 3px 4px; }
   .options .custom { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
   .street-mark { font-size: 12px; font-weight: 700; color: var(--accent); margin-left: 4px; }
-  .options button.f { background: #3a4552; } .options button.c { background: var(--call); } .options button.r, .options button.a { background: var(--raise); }
+  .options button.f { background: #3a4552; } .options button.c { background: var(--call); } .options button.r { background: var(--raise); } .options button.a { background: var(--jam); }
   .share { font-size: 12px; color: var(--muted); margin-bottom: 4px; line-height: 1.4; }
   .answer { font-size: 15px; font-weight: 700; margin: 0 0 4px; min-height: 20px; }
   .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 6px; }
@@ -132,7 +132,7 @@
 // hands는 차트에서 고른 핸드들(정확히 기억나지 않으면 여러 개)이고, 고르면 그 차례 자리가 그 핸드를 들고 있다고 본다(holds).
 // 고르지 않은 자리는 모른다고 보고 모델 레인지를 쓴다. board는 보드 다섯 칸('As', 'A?', '??', 빈 칸은 "").
 // sizing은 레이즈 크기 방법(auto·live·mss·custom), custom은 커스텀 값(오픈 BB, 3벳 배수, 4벳 이후 배수)이다.
-let pick = { brand: "", game: "", level: "", entries: "", size: 9, start: 100, ante: "bb", early: 0, buyin: "freezeout", times: "", sizing: "auto", custom: { open: 2, three: 3.5, four: 2.3 },
+let pick = { brand: "", game: "", level: "", entries: "", size: 9, start: 100, ante: "bb", sb: 0.5, early: 0, buyin: "freezeout", times: "", sizing: "auto", crowd: "BASELINE", custom: { open: 2, three: 3.5, four: 2.3 },
              line: [], post: [], view: "", hands: [], suits: [], holds: {}, board: ["", "", "", "", ""], focus: "", stacks: {}, locks: {}, late: [] };
 // suits는 핸드를 하나 골랐을 때 무늬까지 정한 콤보('AhKh', 여러 개면 그중 하나). 비우면 무늬를 모른다고 본다.
 // post는 프리플랍 뒤 액션(x 체크, b<합계> 벳·레이즈, c 콜, f 폴드, a 올인), view는 차트에 볼 벳 크기(옵션 토큰)다.
@@ -180,8 +180,8 @@ function select(groups, value, change) {
 }
 
 async function load() {
-  const q = new URLSearchParams({ brand: pick.brand, game: pick.game, entries: pick.entries, level: pick.level, size: pick.size, start: pick.start, ante: pick.ante, early: pick.early, buyin: pick.buyin,
-                                  times: pick.times, sizing: pick.sizing, c_open: pick.custom.open, c_three: pick.custom.three,
+  const q = new URLSearchParams({ brand: pick.brand, game: pick.game, entries: pick.entries, level: pick.level, size: pick.size, start: pick.start, ante: pick.ante, sb: pick.sb, early: pick.early, buyin: pick.buyin,
+                                  times: pick.times, sizing: pick.sizing, crowd: pick.crowd, c_open: pick.custom.open, c_three: pick.custom.three,
                                   c_four: pick.custom.four, line: pick.line.join(","), post: pick.post.join(","), view: pick.view, board: pick.board.filter(Boolean).join(","), focus: pick.focus });
   pick.late.forEach(name => q.append("late", name));
   Object.entries(pick.stacks).forEach(([name, bb]) => q.append("stack", `${name}:${bb}`));
@@ -192,7 +192,7 @@ async function load() {
   if (ticket !== requests) return;  // 더 나중 요청이 있으면 이 응답은 버린다
   data = fresh;
   // 서버가 맞지 않는 액션을 버리므로 서버가 남긴 줄로 맞춘다.
-  Object.assign(pick, { size: data.size, start: data.start, buyin: data.buyin, times: data.times, brand: data.brand, game: data.game, entries: data.icm ? data.icm.entries : "", level: data.level || "", line: data.line, post: data.post || [], holds: data.holds });
+  Object.assign(pick, { size: data.size, start: data.start, sb: data.sb, buyin: data.buyin, times: data.times, brand: data.brand, game: data.game, entries: data.icm ? data.icm.entries : "", level: data.level || "", line: data.line, post: data.post || [], holds: data.holds });
   const held = pick.holds[owner()] || [];  // 차례인(또는 차트에 보이는) 자리가 들고 있다고 정한 핸드·콤보
   pick.suits = held.filter(isCombo);
   pick.hands = [...new Set(held.map(h => isCombo(h) ? comboClass(h) : h))];
@@ -220,15 +220,16 @@ function goPost(post) {  // 포스트플랍 트리에서 이동한다
 
 function render() {
   const brand = data.brands.find(b => !b.planned && b.name === data.brand);
-  const game = brand && brand.games.find(g => g.name === data.game);
+  const game = brand && brand.games.find(g => !g.planned && g.name === data.game);
   let gameTitle = "";
   if (game) {  // 마우스를 올리면 그 게임의 칩·엔트리·상금(포스터 문구)을 보인다
     const lv = game.levels[data.level - 1];
-    gameTitle = [`${game.label}: 바인권 ${game.tickets}매(${game.won.toLocaleString()}원) · 레벨 ${game.minutes}분 · ${game.start_players}명부터 시작`,
+    gameTitle = [`${game.label}: 바인권 ${game.tickets}매(${game.won.toLocaleString()}원)` + (game.minutes ? ` · 레벨 ${game.minutes}분` : "") +
+                   (game.start_players ? ` · ${game.start_players}명부터 시작` : ""),
       `엔트리별 칩: ${game.chips.join(" / ")}` + (game.early ? ` · 얼리칩 ${game.early}` : ""),
       ...(game.last_entry_level ? [`엔트리: 레벨 ${game.last_entry_level}까지(헤즈업이면 불가)`] : []),
-      `지금 레벨 ${lv.level}: ${lv.sb}/${lv.bb}` + (lv.ante ? ` 앤티 ${lv.ante}` : "") + (lv.break ? " · 끝나면 브레이크" : ""),
-      "상금:", ...game.prize].join("\n");
+      `지금 레벨 ${lv.level}: ${lv.sb}/${lv.bb}` + (lv.ante ? ` 앤티 ${lv.ante}` : "") + ` · ${lv.minutes}분` + (lv.break ? " · 끝나면 브레이크" : ""),
+      ...game.notes, "상금:", ...game.prize].join("\n");
   }
   document.getElementById("picks").replaceChildren(
     row("인원", data.sizes.map(s => button(s.label, s.name === data.size, () => reset({ size: s.name })))),
@@ -236,27 +237,28 @@ function render() {
     // 브랜드(매장) → 게임 → 레벨. 앞 칸을 골라야 다음 칸이 나온다.
     row("게임", [select([["", [{ name: "", label: "직접 설정" }, ...data.brands.map(b => ({ name: b.name, label: b.label, disabled: b.planned }))]]], data.brand,
                        v => reset({ brand: v, game: "", level: "", entries: "" })),
-                ...(brand ? [select([["", [{ name: "", label: "게임 선택" }, ...brand.games.map(g => ({ name: g.name, label: g.label }))]]], data.game,
+                ...(brand ? [select([["", [{ name: "", label: "게임 선택" }, ...brand.games.map(g => ({ name: g.name, label: g.label, disabled: g.planned }))]]], data.game,
                                     v => reset({ game: v, level: "", entries: "" }))] : [])]),
     ...(game ? [Object.assign(row("레벨", [select([["", game.levels.map(l => ({ name: String(l.level),
                   label: `Lv${l.level} ${l.sb}/${l.bb}` + (l.ante ? ` (${l.ante})` : "") +
                          (game.last_entry_level && l.level === game.last_entry_level + 1 ? " · 레지 마감" : "") }))]],
                   String(data.level), v => reset({ level: v })),
-      small(`${+data.start.toFixed(1)}BB · ${data.ante === "bb" ? "BB 앤티" : "앤티 없음"}` +
+      small(`${+data.start.toFixed(1)}BB · ${data.ante === "bb" ? "BB 앤티" : "앤티 없음"}` + (data.sb !== 0.5 ? ` · SB ${data.sb}BB` : "") +
             (game.last_entry_level && data.level > game.last_entry_level ? " · 레지 마감" : "") + " ⓘ")]), { title: gameTitle + "\n(괄호는 BB 앤티)" }),
       // ICM: 총 엔트리로 상금이 정해지고, 테이블의 자리들이 남은 사람 전부라고 본다
-      Object.assign(row("ICM", [small("엔트리"), numberInput(data.icm.entries, "52px", v => reset({ entries: v })),
+      ...(data.icm ? [Object.assign(row("ICM", [small("엔트리"), numberInput(data.icm.entries, "52px", v => reset({ entries: v })),
         small(data.icm.payouts.map((p, i) => `${i + 1}등 ${+p.toFixed(2)}매`).join(" · ") +
               (data.actor ? ` · ${data.actor} 지분 ${data.icm.shares[data.actor]}매` : ""))]),
         { title: "상금은 바인권 매수(1매 = 1만 원, START 티켓 1장 = 1매). 이 테이블이 남은 사람 전부라고 보고, " +
-                 "판을 시작할 때 스택으로 자리별 상금 기댓값(ICM)을 냅니다. 올인을 하거나 받는 결정은 ICM으로 좁힙니다." })] : [
+                 "판을 시작할 때 스택으로 자리별 상금 기댓값(ICM)을 냅니다. 올인을 하거나 받는 결정은 ICM으로 좁힙니다." })] : [])] : [
     row("시작 스택", data.starts.map(n => button(`${n}BB`, n === data.start, () => reset({ start: n })))),
     row("얼리칩", [numberInput(+data.early.toFixed(1), "80px", v => reset({ early: v })),
                  small(`BB ${data.early ? `(시작의 ${+(100 * data.early / data.start).toFixed(1)}%)` : "(0 = 없음)"}`)]),
-    row("앤티", data.antes.map(a => button(a.label, a.name === data.ante, () => { pick.ante = a.name; load(); })))]),
-    // 레이즈 크기 방법. 자동은 오픈 2BB로 정한다. 버튼에 마우스를 올리면 설명이 보인다.
+    row("앤티", data.antes.map(a => button(a.label, a.name === data.ante, () => { pick.ante = a.name; load(); }))),
+    row("SB", [numberInput(data.sb, "60px", v => { pick.sb = v; load(); }), small("BB (보통 0.5, 10/10처럼 BB와 같으면 1)")])]),
+    // 레이즈 크기 방법. 자동은 오픈 2BB(매장 게임이 정하면 그 값, 파이널 나인은 3BB)로 정한다. 버튼에 마우스를 올리면 설명이 보인다.
     row("레이즈 크기", data.sizings.map(m => Object.assign(button(m.label, m.name === data.sizing, () => { pick.sizing = m.name; load(); }),
-      { title: { auto: "오픈 2BB · 3벳 IP 3배·OOP 4배 · 4벳부터 2.2/2.5배",
+      { title: { auto: `오픈 ${data.auto_open}BB · 3벳 IP 3배·OOP 4배 · 4벳부터 2.2/2.5배`,
                  live: "얼리(블라인드 포함) 4.5배, CO·BTN 3.5배. 오픈과 3벳에 쓰고 4벳부터는 자동과 같습니다.",
                  mss: "Mastering Small Stakes NLHE: 오픈 = 지금 팟 + 3BB, 얼리 +1BB, 미들 +0.5BB. 3벳부터는 자동과 같습니다.",
                  custom: "오픈(BB)·3벳 배수·4벳 이후 배수를 직접 넣습니다." }[m.name] }))),
@@ -269,6 +271,8 @@ function render() {
                                                          { title: { reentry: "총 참여 횟수", rebuy: "첫 바이인 이후 리바이 횟수" }[b.name] || "" })),
                   ...(data.buyin === "reentry" ? [numberInput(data.times, "48px", v => { pick.times = Math.round(v); load(); }), small("회 참여 (0 = 무제한)")] : []),
                   ...data.times_choices.map(t => button(t.label, t.value === data.times, () => { pick.times = t.value; load(); }))]),
+    // 필드: 읽음을 정하지 않은 자리의 읽음. 자리마다 정한 읽음이 먼저다
+    row("필드", data.groups.map(g => button(g.label, g.name === data.crowd, () => { pick.crowd = g.name; load(); }))),
   );
   renderTable();
   renderEditor();
@@ -290,7 +294,7 @@ function renderTree() {
     return [Object.assign(document.createElement("span"), { className: "arrow", textContent: "›" }), b];
   };
   const post = data.post_history || [];
-  line.replaceChildren(button("처음", false, () => { pick.holds = {}; go([]); })  /* 처음으로 가면 모든 자리의 핸드도 지운다 */, ...data.history.flatMap((h, i) => chip(h, () => go(data.line.slice(0, i)))),
+  line.replaceChildren(button("처음", false, () => { pick.holds = {}; pick.board = ["", "", "", "", ""]; go([]); })  /* 처음으로 가면 모든 자리의 핸드와 보드도 지운다 */, ...data.history.flatMap((h, i) => chip(h, () => go(data.line.slice(0, i)))),
     ...post.flatMap((h, i) => [...(i === 0 || post[i - 1].street !== h.street  // 스트리트가 바뀌는 곳에 이름을 붙인다
       ? [Object.assign(document.createElement("span"), { className: "street-mark", textContent: h.street })] : []),
       ...chip(h, () => goPost(data.post.slice(0, i)))]));
@@ -357,8 +361,10 @@ function cellStyle(hand) {
   if (data.actor) {
     const f = (data.strategy || {})[hand];
     if (!f) return "";
-    const r = f.raise * 100, c = r + f.call * 100, color = f.bluff ? "var(--bluff)" : "var(--raise)";
-    return `linear-gradient(to right, ${color} ${r}%, var(--call) ${r}% ${c}%, var(--fold) ${c}%)`;
+    const r = f.raise * 100, c = r + f.call * 100, j = r * (1 - (f.jam || 0));  // j까지 레이즈, j~r은 올인(셔브 구간의 오픈)
+    const color = data.raise_jam ? (f.bluff ? "var(--jam-bluff)" : "var(--jam)") : (f.bluff ? "var(--bluff)" : "var(--raise)");  // 올인(셔브)은 진한 색
+    const jam = f.bluff ? "var(--jam-bluff)" : "var(--jam)";
+    return `linear-gradient(to right, ${color} ${j}%, ${jam} ${j}% ${r}%, var(--call) ${r}% ${c}%, var(--fold) ${c}%)`;
   }
   const w = data.ranges && data.ranges[data.focus] ? data.ranges[data.focus][hand] || 0 : 0;
   if (!w) return "";
@@ -460,8 +466,10 @@ function renderChart() {
   if (data.actor) {
     const raise = data.raise_label || "레이즈";
     const bluffs = Object.values(data.strategy || {}).some(f => f.bluff);  // 블러프가 있을 때만 블러프 칸을 보인다
-    legend.innerHTML = `<span><i style="background:var(--raise)"></i>${raise}${bluffs ? " (밸류)" : ""}</span>` +
-      (bluffs ? `<span><i style="background:var(--bluff)"></i>${raise} (블러프, EV+)</span>` : "") +
+    const [vc, bc] = data.raise_jam ? ["var(--jam)", "var(--jam-bluff)"] : ["var(--raise)", "var(--bluff)"];
+    legend.innerHTML = `<span><i style="background:${vc}"></i>${raise}${bluffs ? " (밸류)" : ""}</span>` +
+      (bluffs ? `<span><i style="background:${bc}"></i>${raise} (블러프, EV+)</span>` : "") +
+      (Object.values(data.strategy || {}).some(f => f.jam) ? `<span><i style="background:var(--jam)"></i>${data.options.find(o => o.token === "a").label}</span>` : "") +
       `<span><i style="background:var(--call)"></i>${data.call_label || "콜"}</span><span><i style="background:var(--fold)"></i>폴드</span>`;
   } else {
     legend.innerHTML = data.analysis && Object.keys(data.analysis.classes).length
@@ -529,8 +537,8 @@ function renderTable() {
     el.className = "seat" + (s.name === data.actor ? " actor" : "") + (s.folded ? " folded" : "") + (s.name === editing ? " editing" : "");
     el.style.left = `${x}%`; el.style.top = `${y}%`;
     el.append(Object.assign(document.createElement("b"), { textContent: `${s.seat} · ${s.name}` }),
-              Object.assign(document.createElement("span"), { className: "stack", textContent: `${+s.stack.toFixed(1)}BB` + (s.early ? " · 얼리" : "") }));
-    if (s.read !== "UNKNOWN") el.append(Object.assign(document.createElement("span"), { className: "lock", textContent: s.label, title: s.label }));
+              Object.assign(document.createElement("span"), { className: "stack", title: "뒤에 남은 칩", textContent: `${+s.left.toFixed(1)}BB` + (s.early ? " · 얼리" : "") }));
+    if (s.read !== data.crowd) el.append(Object.assign(document.createElement("span"), { className: "lock", textContent: s.label, title: s.label }));
     const held = pick.holds[s.name];
     if (held) el.append(Object.assign(document.createElement("span"), { className: "held", textContent: held.length === 1 ? pretty(held[0]) : `${held.length}개 핸드`, title: held.map(pretty).join(", ") }));
     el.onclick = () => { editing = editing === s.name ? null : s.name; render(); };
@@ -578,7 +586,7 @@ function renderEditor() {
   const h = document.createElement("h3");
   // 매장 게임의 레벨을 골랐으면 칩 수로도 넣을 수 있다(그 레벨의 BB로 나눠 BB로 바꾼다)
   const brand = data.brands.find(b => !b.planned && b.name === data.brand);
-  const game = brand && brand.games.find(g => g.name === data.game);
+  const game = brand && brand.games.find(g => !g.planned && g.name === data.game);
   const bb = game ? game.levels[data.level - 1].bb : 0;
   const setStack = v => { pick.stacks[seat.name] = Math.max(1, v || data.start); load(); };
   h.append(`${seat.seat}번 · ${seat.name} · 스택`, numberInput(+seat.stack.toFixed(1), "70px", setStack), "BB",
@@ -594,8 +602,8 @@ function renderEditor() {
   const lock = pick.locks[seat.name];
   const setLock = l => { if (l) pick.locks[seat.name] = l; else delete pick.locks[seat.name]; load(); };
   const styled = lock && data.bases.some(b => b.name === lock.base);
-  items.push(row("읽음", [select([["분류", data.groups], ["성향", data.bases]], lock ? lock.base : "UNKNOWN",
-    v => setLock(v === "UNKNOWN" ? null : { base: v, traits: styled && data.bases.some(b => b.name === v) ? lock.traits : [] }))]));
+  items.push(row("읽음", [select([["분류", data.groups], ["성향", data.bases]], lock ? lock.base : data.crowd,
+    v => setLock(v === data.crowd ? null : { base: v, traits: styled && data.bases.some(b => b.name === v) ? lock.traits : [] }))]));
   if (styled) {  // 붙인 습관은 눌러서 떼고, 목록에서 더한다
     const rest = data.traits.filter(t => !lock.traits.includes(t.name));
     items.push(row("습관", [...lock.traits.map(name => button(`${data.traits.find(t => t.name === name).label} ×`, true,

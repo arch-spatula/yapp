@@ -9,6 +9,10 @@
 - 액션 빈도는 EV 차이에 따라 섞는다(MIX). 한 액션만 고르면 체크 레인지에 강한 핸드가 하나도 남지 않아 상대가 지나치게 이용한다.
 - 블러프(계속하는 레인지에 대한 에퀴티 50% 미만)는 벳 가운데 콜하는 쪽의 팟 오즈만큼까지만 넣는다(EV 큰 순서).
 - 실현율은 리버·올인 1, 그 밖에는 IP 0.9 · OOP 0.75. 카드 제거는 보드 카드만 본다(상대 핸드끼리는 보지 않는다).
+- 성향(lean = (블러프 배율, 콜다운, 밸류 기준)): 그 자리의 블러프 빈도에 배율을 곱하고, 밸류 기준이 높으면 얇은 밸류
+  (지금 에퀴티 THIN_VALUE 미만) 벳을 그만큼 덜 건다(남는 몫은 체크·콜). 벳을 받을 때 콜다운이 +면 접을 몫의 그만큼을 콜로,
+  −면 얇은 콜을 그만큼 접는다. 레인지를 좁힐 때와 내 벳에 상대가 계속하는 폭에 같이 쓰고, 상대가 더 접으면(콜다운 −)
+  내 블러프 한도를 그만큼 늘린다. 기준은 (1, 0, 0).
 """
 
 import math
@@ -267,6 +271,34 @@ def continuing(theirs, strength: dict[str, float], keep: float) -> list:
     return [(h, c, w * share[h]) for h, c, w in theirs if share[h] > 0]
 
 
+NO_LEAN = (1.0, 0.0, 0.0)
+THIN_VALUE = 0.65  # 지금 상대 레인지에 대한 에퀴티가 이보다 낮은 밸류 벳·콜을 '얇다'고 본다(밸류 기준·콜다운 −가 덜 한다)
+
+
+def lean(strategy: dict, bluff: set, facing: bool, style: tuple, equity: dict) -> dict:
+    """모델 전략(클래스 → (공격, 수동))을 성향 style(블러프 배율, 콜다운, 밸류 기준)로 기울인다. equity는 지금 에퀴티."""
+    if style == NO_LEAN:
+        return strategy
+    factor, sticky, strict = style
+    out = {}
+    for h, (a, q) in strategy.items():
+        thin = equity.get(h, 1.0) < THIN_VALUE
+        if h in bluff:
+            new = min(1.0, a * factor)
+            if not facing:  # 체크할 수 있으면 덜 거는 몫은 체크(받을 때는 폴드)
+                q = max(0.0, q + a - new)
+        else:
+            new = a * (1 - min(1.0, strict)) if thin and strict > 0 else a
+            q += a - new  # 얇은 밸류를 덜 건 몫은 체크·콜
+        a = new
+        if facing and sticky > 0:
+            q = min(1.0 - a, q + sticky * max(0.0, 1.0 - a - q))
+        elif facing and sticky < 0 and thin:
+            q *= 1 + sticky
+        out[h] = (round(a, 2), round(q, 2))
+    return out
+
+
 def sigmoid(x: float) -> float:
     return 1 / (1 + math.exp(-max(-50.0, min(50.0, x))))
 
@@ -287,7 +319,7 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
     """행동할 자리의 전략.
 
     mine은 평가할 핸드(들고 있다고 정했으면 그 핸드, 아니면 모델 레인지), public은 상대가 보는 내 레인지,
-    opponents는 (이름, 레인지, 이번 스트리트 낸 칩, 남은 칩, 읽음 배율), sizes는 고려할 벳·레이즈 합계 금액이다.
+    opponents는 (이름, 레인지, 이번 스트리트 낸 칩, 남은 칩, 읽음 배율, 콜다운), sizes는 고려할 벳·레이즈 합계 금액이다.
     pressure는 ICM 리스크 프리미엄(내 것, 그다음 opponents 순서). 잃는 칩의 가치가 얻는 칩의 몇 배인지라서,
     EV에서 잃는 쪽에 곱한다(칩 EV면 1). 비어 있으면 모두 1이다.
     돌려주는 값: sizes마다 {strategy: 클래스 → (공격, 수동), bluff, ev: 클래스 → (공격 EV, 수동 EV), total}.
@@ -299,10 +331,10 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
     facing = to_call > my_bet
     river = len(board) == 5
     realize = 1.0 if river else REALIZATION["IP" if ip else "OOP"]
-    opp = [(name, expand(dict(rng), board), bet, left, width) for name, rng, bet, left, width in opponents]
+    opp = [(name, expand(dict(rng), board), bet, left, width, sticky) for name, rng, bet, left, width, sticky in opponents]
     mine_b = pressure[0] if pressure else 1.0
     opp_b = {o[0]: (pressure[i + 1] if pressure else 1.0) for i, o in enumerate(opponents)}
-    now = product([versus(mine_c, theirs, R) for _, theirs, _, _, _ in opp], hands)  # 지금 레인지들에 대한 에퀴티
+    now = product([versus(mine_c, theirs, R) for _, theirs, _, _, _, _ in opp], hands)  # 지금 레인지들에 대한 에퀴티
     call_amt = min(to_call, my_bet + my_left) - my_bet
     shove = 1.0 if call_amt == my_left else realize
 
@@ -315,7 +347,7 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
     else:
         passive = {h: now[h] * pot * realize for h in hands}
     pub_hands = sorted({h for h, _, _ in public_c})
-    pub_now = product([versus(public_c, theirs, R) for _, theirs, _, _, _ in opp], pub_hands)
+    pub_now = product([versus(public_c, theirs, R) for _, theirs, _, _, _, _ in opp], pub_hands)
     pub_passive = ({h: call_ev(pub_now[h]) for h in pub_hands}
                    if facing else {h: pub_now[h] * pot * realize for h in pub_hands})
 
@@ -323,7 +355,7 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
         """bet_range로 to까지 올리면 상대마다 계속하는 레인지. (계속 레인지들, 모두 폴드 확률, 콜로 더해질 칩, 팟 오즈)."""
         risk = min(to, my_bet + my_left) - my_bet
         fold_all, added, odds_all, conts = 1.0, 0.0, [], []
-        for name, theirs, bet, left, width in opp:
+        for name, theirs, bet, left, width, sticky in opp:
             if left <= 0:  # 이미 올인한 자리는 그대로 남는다
                 conts.append(theirs)
                 continue
@@ -337,11 +369,18 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
             total = sum(weight.values())
             good = sum(w for h, w in weight.items() if strength.get(h, 0.0) >= odds)
             keep = min(1.0, good / total * width) if total else 0.0
+            if sticky > 0:  # 콜다운 +: 접을 핸드 가운데 이만큼은 따라온다
+                keep += sticky * (1 - keep)
+            elif sticky < 0 and total:  # 콜다운 −: 따라올 핸드 가운데 얇은 것(THIN_VALUE 미만)만 이만큼 더 접는다
+                thin = sum(w for h, w in weight.items() if odds <= strength.get(h, 0.0) < THIN_VALUE)
+                keep = max(0.0, keep + sticky * min(keep, thin / total * width))
             fold_all *= 1 - keep
             added += keep * need
             odds_all.append(odds)
             conts.append(continuing(theirs, strength, keep) if keep > 0 else None)
         return conts, fold_all, added, max(odds_all, default=0.0)
+
+    overfold = 1 / (1 + min([0.0] + [o[5] for o in opp]))  # 상대가 더 접으면(콜다운 −) 블러프 한도를 그만큼 늘린다
 
     def pick(cs, hands, passive, to, answer, allowed=None):
         """cs의 클래스마다 벳·레이즈 EV와 전략(블러프는 팟 오즈만큼까지, EV 큰 순서).
@@ -351,7 +390,7 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
         risk = min(to, my_bet + my_left) - my_bet
         combos = {h: sum(1 for x, _, _ in cs if x == h) for h in hands}
         # 계속하는 상대의 레인지에 대한 에퀴티. 모두 폴드하면 밸류·블러프는 지금 레인지들에 대한 에퀴티로 가른다.
-        live = [c for c in conts if c is not None] or [theirs for _, theirs, _, _, _ in opp]
+        live = [c for c in conts if c is not None] or [theirs for _, theirs, _, _, _, _ in opp]
         called = product([versus(cs, c, R) for c in live], hands)
         called_pot = pot + risk + (added / (1 - fold_all) if fold_all < 1 else 0.0)
         r = 1.0 if risk >= my_left or river else realize
@@ -362,7 +401,7 @@ def decide(board: tuple, pot: float, actor: str, my_bet: float, my_left: float, 
         raw = {h: sigmoid((aggr[h] - base[h]) / (MIX * pot)) for h in hands}
         value = [h for h in hands if called[h] >= 0.5]
         freq = {h: raw[h] for h in value}
-        budget = ratio / (1 - ratio) * sum(combos[h] * freq[h] for h in value) if ratio < 1 else 0.0  # 블러프 / (밸류 + 블러프) ≤ ratio
+        budget = overfold * ratio / (1 - ratio) * sum(combos[h] * freq[h] for h in value) if ratio < 1 else 0.0  # 블러프 / (밸류 + 블러프) ≤ ratio
         bluff = set()
         if allowed is not None:
             budget = 0.0
@@ -417,11 +456,13 @@ def frozen(rng: dict[str, float]) -> tuple:
     return tuple(sorted((h, round(w, 3)) for h, w in rng.items() if w > 0.001))
 
 
-def node(p: Post, actor: str, board: list[str], public: dict, held: dict, widths: dict, sizes: list[float], bubble=None) -> dict:
+def node(p: Post, actor: str, board: list[str], public: dict, held: dict, widths: dict, sizes: list[float], bubble=None,
+         leans: dict | None = None) -> dict:
     """p에서 actor가 고를 전략. public은 자리마다 모델 레인지, held는 들고 있다고 정한 핸드(그 자리에 대해 아는 것).
-    bubble(p, me, opp)은 me가 opp와 맞설 때의 ICM 리스크 프리미엄(없으면 칩 EV)."""
+    bubble(p, me, opp)은 me가 opp와 맞설 때의 ICM 리스크 프리미엄(없으면 칩 EV). leans는 자리마다 성향(없으면 기준)."""
     alive = p.alive()
-    opponents = tuple((n, frozen(held.get(n) or public[n]), p.bets.get(n, 0.0), p.left[n], widths[n])
+    leans = leans or {}
+    opponents = tuple((n, frozen(held.get(n) or public[n]), p.bets.get(n, 0.0), p.left[n], widths[n], leans.get(n, NO_LEAN)[1])
                       for n in alive if n != actor)
     pressure = ()
     if bubble:  # 나는 가장 무거운 상대 기준, 상대마다는 나와 맞설 때 기준
@@ -430,20 +471,24 @@ def node(p: Post, actor: str, board: list[str], public: dict, held: dict, widths
                   frozen(held.get(actor) or public[actor]), frozen(public[actor]), opponents, tuple(sizes), pressure)
 
 
-def replay(start: Post, tokens: list[str], board: list[str], exact: int, ranges: dict, held: dict, widths: dict, bubble=None):
-    """토큰을 따라가며 자리마다 고른 액션의 모델 빈도를 곱해 레인지를 좁힌다. (상태, 지나온 액션, 행동할 자리, 멈춘 까닭, 레인지)."""
+def replay(start: Post, tokens: list[str], board: list[str], exact: int, ranges: dict, held: dict, widths: dict, bubble=None,
+           leans: dict | None = None):
+    """토큰을 따라가며 자리마다 고른 액션의 모델 빈도(성향 leans로 기울인)를 곱해 레인지를 좁힌다.
+    (상태, 지나온 액션, 행동할 자리, 멈춘 까닭, 레인지)."""
     public = {n: dict(r) for n, r in ranges.items()}
+    leans = leans or {}
 
     def observe(p: Post, actor: str, choice: dict):
         if choice["kind"] == "fold":
             return
         if choice["kind"] == "aggr":
-            result = node(p, actor, board, public, {}, widths, [choice["to"]], bubble)[choice["to"]]
+            result = node(p, actor, board, public, {}, widths, [choice["to"]], bubble, leans)[choice["to"]]
             part = 0
         else:
-            result = best(node(p, actor, board, public, {}, widths, sizes_of(p, actor), bubble))
+            result = best(node(p, actor, board, public, {}, widths, sizes_of(p, actor), bubble, leans))
             part = 1
-        freq = {h: f[part] for h, f in result["strategy"].items()}
+        strategy = lean(result["strategy"], result["bluff"], p.to_call > p.bets.get(actor, 0.0), leans.get(actor, NO_LEAN), result["equity"])
+        freq = {h: f[part] for h, f in strategy.items()}
         if any(freq.values()):
             public[actor] = {h: w * freq.get(h, 0.0) for h, w in public[actor].items() if freq.get(h, 0.0) > 0}
 

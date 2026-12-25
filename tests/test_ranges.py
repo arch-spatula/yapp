@@ -57,7 +57,7 @@ class RangeDataTest(unittest.TestCase):
             for key in RANGE_SCALES:
                 table_name = key.split(".")[0]
                 subs = {"open": list(RANGES["open"]), "squeeze": list(RANGES["squeeze"]),
-                        "vs_3bet": list(RANGES["vs_3bet"]),
+                        "vs_3bet": ["IP", "OOP"] + [f"{o}.{side}" for o in RANGES["open"] for side in ("IP", "OOP")], "tree": list(RANGES["tree"]), "reshove": list(RANGES["reshove"]),
                         "vs_open": [f"{o}.{m}" for o, t in RANGES["vs_open"].items() for m in t]}.get(table_name, [""])
                 for sub in subs:
                     style_range(style, key, sub)
@@ -83,6 +83,13 @@ class RangeDataTest(unittest.TestCase):
         squeeze = [percent(parse(RANGES["squeeze"][g]["raise"])) for g in ("EP", "MP", "LATE")]
         self.assertEqual(squeeze, sorted(squeeze))
         self.assertLess(percent(parse(RANGES["vs_3bet"]["OOP"]["call"])), percent(parse(RANGES["vs_3bet"]["IP"]["call"])))
+        # 오프너는 3벳을 받으면 자리와 상관없이 자기 오픈 레인지의 절반 남짓을 계속 간다(아무 두 장 3벳이 이득이 되지 않게)
+        for seat in ("UTG", "HJ", "BTN", "SB"):
+            opened = parse(RANGES["open"][seat])
+            for side, share in (("IP", 0.6), ("OOP", 0.5)):
+                table = RANGES["vs_3bet"][seat][side]
+                kept = opened & (parse(table["raise"]) | parse(table["call"]))
+                self.assertAlmostEqual(percent(kept) / percent(opened), share, delta=0.1, msg=(seat, side))  # 좁은 UTG는 핸드 단위라 조금 어긋난다
 
     def test_vs_open_key(self):
         self.assertEqual(vs_open_key("UTG", "BB"), "EP.BB")
@@ -90,6 +97,28 @@ class RangeDataTest(unittest.TestCase):
         self.assertEqual(vs_open_key("BTN", "SB"), "BTN.SB")
         self.assertEqual(vs_open_key("BTN/SB", "BB"), "SB.BB")  # 헤즈업
         self.assertEqual(vs_open_key("SB", "CO"), "SB.BB")  # SB 앞의 림퍼는 가까운 표로 대신한다
+        self.assertEqual(vs_open_key("UTG+1", "BTN"), "EP.LATE")  # 앞 포지션 오픈에 CO·BTN은 따로
+        self.assertEqual(vs_open_key("UTG+1", "HJ"), "EP.IP")
+
+    def test_early_three_bet_wider_than_four_bet(self):
+        # 앞 포지션 오픈에 대한 3벳 밸류는 4벳 밸류(QQ+·AK)보다 넓고, CO·BTN은 HJ보다 넓다
+        four = parse(RANGES["vs_3bet"]["IP"]["raise"])
+        ip, late = (parse(RANGES["vs_open"]["EP"][k]["raise"]) for k in ("IP", "LATE"))
+        self.assertTrue(four < ip < late)
+
+    def test_button_bluff_three_bets_early_open(self):
+        # 레인지 표: UTG+1 오픈에 BTN은 블러프 3벳을 섞고(EV가 0보다 조금 작아도 균형 비율까지), HJ보다 넓게 3벳한다
+        from simulations.range_table import range_view
+        btn, hj = (range_view(f"size=9&start=100&ante=bb&line={line}") for line in ("f,r,f,f,f,f", "f,r,f,f"))
+        self.assertTrue(any(f["bluff"] for f in btn["strategy"].values()))
+        self.assertGreater(btn["raise_pct"], hj["raise_pct"])
+
+    def test_bluff_three_bets_are_weak_aces_not_hands_that_call(self):
+        # LJ 오픈에 BTN(기본 읽음 = 기준): 블러프 3벳은 콜로는 약한 A5s 같은 핸드이고, 콜이 나은 KJs·ATs는 블러프가 아니다
+        from simulations.range_table import range_view
+        bluffs = {h for h, f in range_view("size=9&start=100&ante=bb&line=f,f,f,r,f,f")["strategy"].items() if f["bluff"]}
+        self.assertIn("A5s", bluffs)
+        self.assertFalse(bluffs & {"KJs", "ATs", "KQo"})
 
     def test_styles_scale_ranges(self):
         self.assertGreater(percent(style_range(STATION, "vs_open.call", "CO.BB")),
@@ -177,20 +206,40 @@ class PreflopSpotTest(unittest.TestCase):
         self.assertEqual(self.act(TAG, holes, ["f"] * 6 + ["r 600", "f"])[0], CALL)
 
     def test_three_bets_wider_against_late_open(self):
-        # SB(0번) TAG가 99를 들었다. UTG 오픈에는 콜, 버튼 오픈에는 3벳한다.
+        # SB(0번) TAG가 99를 들었다. 콜러가 없으면 SB는 3벳 아니면 폴드라 UTG 오픈에도 플랫하지 않고, 버튼 오픈에는 3벳한다.
         holes = ["9s9d", "8c3h", "5c5d", "Ks4c", "Qh3s", "Jd2c", "Tc4d", "9h2d", "8s4h"]
-        self.assertEqual(self.act(TAG, holes, ["r 600"] + ["f"] * 6)[0], CALL)
+        self.assertIn(self.act(TAG, holes, ["r 600"] + ["f"] * 6)[0], (FOLD, RAISE))
         self.assertEqual(self.act(TAG, holes, ["f"] * 6 + ["r 600"])[0], RAISE)
 
+    def test_small_blind_three_bets_or_folds(self):
+        # 버튼 오픈을 콜러 없이 받은 SB: 숙련된 성향(TAG)은 어떤 핸드로도 플랫하지 않는다. 피쉬는 플랫한다
+        from bots.ranges import HANDS
+        def moves(style):
+            out = set()
+            for hand in HANDS:
+                r1, r2 = hand[0], hand[1]
+                cards = r1 + "s" + r2 + ("s" if hand.endswith("s") else "h" if r1 != r2 else "d")
+                holes = [cards, "8c3h", "5c5d", "Ks4c", "Qh3s", "Jd2c", "Tc4d", "9h2d", "7d4h"]
+                out.add(self.act(style, holes, ["f"] * 6 + ["r 600"])[0])
+            return out
+        self.assertEqual(moves(TAG), {FOLD, RAISE})
+        self.assertIn(CALL, moves(FISH))
+
     def test_calls_three_bet_tighter_out_of_position(self):
-        # 88로 오픈했다가 3벳을 받았다. 뒤(BB)의 3벳이면 포지션이 있어 콜하고, 앞(... BTN 오픈 후 SB가 아니라)
-        # UTG 오픈 뒤 버튼이 3벳하면 UTG는 포지션이 없어 접는다.
-        ip = preflop(["8c3h", "7d2s", "8s8d"], ["r 600", "f", "r 1800"])  # 버튼(2번) 오픈, BB(1번) 3벳 → IP
+        # CO(4번)가 KJo로 오픈했다가 3벳을 받았다. 뒤(BB)의 3벳이면 포지션이 있어 콜하고, 버튼의 3벳이면 포지션이 없어 접는다.
+        holes = ["8c3h", "7d2s", "9s4c", "Qh3s", "KsJd", "Td2c"]
+        ip = preflop(holes, ["f", "f", "r 600", "f", "f", "r 1800"])
         StyleBot(TAG, random.Random(0)).act(ip)
         self.assertEqual(last_action(ip), CALL)
-        oop = preflop(["8c3h", "7d2s", "8s8d", "Ks4c", "Qh3s", "Jd2c"], ["r 600", "f", "f", "r 1800", "f", "f"])
-        StyleBot(TAG, random.Random(0)).act(oop)  # UTG(2번) 오픈, 버튼(5번) 3벳 → OOP
+        oop = preflop(holes, ["f", "f", "r 600", "r 1800", "f", "f"])
+        StyleBot(TAG, random.Random(0)).act(oop)
         self.assertEqual(last_action(oop), FOLD)
+
+    def test_late_opener_continues_wider_against_three_bet(self):
+        # 버튼(2번)이 55로 오픈하고 BB(1번)가 3벳: 넓은 버튼 오픈이라 콜한다(앞자리 표였으면 66까지만 콜)
+        state = preflop(["8c3h", "7d2s", "5s5d"], ["r 600", "f", "r 1800"])
+        StyleBot(TAG, random.Random(0)).act(state)
+        self.assertEqual(last_action(state), CALL)
 
     def test_squeeze_narrows_with_more_callers(self):
         # CO 오픈을 받은 BB(1번) TAG의 A4s(50BB, 미들 구간). 버튼 한 명만 콜했으면 스퀴즈하고,
@@ -201,9 +250,9 @@ class PreflopSpotTest(unittest.TestCase):
         self.assertEqual(self.act(TAG, holes, ["f"] * 5 + ["r 600", "c", "c"], stacks)[0], CALL)
 
     def test_glass_cannon_folds_to_three_bet(self):
-        # 버튼(2번)이 오픈한 뒤 3벳을 받으면 TAG는 AJs를 콜하고 유리대포는 접는다.
+        # 버튼(2번)이 오픈한 뒤 3벳을 받으면 TAG는 KTs를 콜하고 유리대포는 접는다.
         for style, expected in ((TAG, CALL), (GLASS_CANNON, FOLD)):
-            state = preflop(["8c3h", "QsQd", "AhJh"], ["r 600", "f", "r 1800"])
+            state = preflop(["8c3h", "QsQd", "KhTh"], ["r 600", "f", "r 1800"])
             StyleBot(style, random.Random(0)).act(state)
             self.assertEqual(last_action(state), expected, style.name)
 

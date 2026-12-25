@@ -19,6 +19,9 @@ HANDS = [hand for row in GRID for hand in row]
 RANK_NAMES = {"A": "A", "K": "K", "Q": "Q", "J": "J", "T": "10"}
 # 보드 위 핸드 분류(강한 쪽부터): 화면 이름
 CATEGORIES = {"strong": "투페어 이상", "top": "탑페어·오버페어", "pair": "약한 페어", "draw": "드로우", "air": "노메이드"}
+RANGE_ADV = 1.2  # 레인지 에퀴티가 가장 센 상대의 이 배 이상이면 레인지 어드밴티지(헤즈업이면 약 55% 대 45%)
+NUT_ADV = 1.5  # 넛츠급(투페어 이상) 비율이 상대의 이 배 이상이면 넛 어드밴티지
+NUT_GAP = 3  # 넛츠급 비율 차이가 이 %p보다 작으면 넛 어드밴티지로 보지 않는다(2% 대 1%처럼 둘 다 거의 없을 때)
 
 
 def parse_board(text: str) -> list[str]:
@@ -177,6 +180,22 @@ def analyze(ranges: dict[str, dict[str, float]], slots: list[str], samples: int 
             if total:
                 classes[hand] = {k: round(v / total, 2) for k, v in counts.items()}
     return {"players": players, "classes": classes, "samples": done}
+
+
+def advantage(players: dict, me: str) -> dict | None:
+    """analyze()의 players에서 me와 가장 센 상대의 레인지 어드밴티지·넛 어드밴티지('me', 'opp', None)와 자리별 수치.
+    넛츠급은 보드 위 분류 '투페어 이상'으로 센다."""
+    if me not in players or len(players) < 2:
+        return None
+    nuts = {n: p["categories"]["strong"] for n, p in players.items()}
+    opps = [n for n in players if n != me]
+    eq, opp_eq = players[me]["equity"], max(players[n]["equity"] for n in opps)
+    nut, opp_nut = nuts[me], max(nuts[n] for n in opps)
+
+    def side(a, b, ratio, gap=0.0):
+        return "me" if a >= ratio * b and a - b >= gap else "opp" if b >= ratio * a and b - a >= gap else None
+    return {"range": side(eq, opp_eq, RANGE_ADV), "nut": side(nut, opp_nut, NUT_ADV, NUT_GAP),
+            "players": [{"name": n, "equity": p["equity"], "nuts": nuts[n]} for n, p in players.items()]}
 
 
 def is_combo(text: str) -> bool:
