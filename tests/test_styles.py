@@ -234,6 +234,38 @@ class BlindDefenseTest(unittest.TestCase):
         self.assertEqual(self.bb_action(TAG, "Kh5c", open_to=1000), "Folding")
         self.assertEqual(self.bb_action(TAG, "Kh5c", opener=2), "Folding")
 
+    def ante_game(self, ante):
+        """9인 400/800, 100BB. ante면 BB가 800 앤티를 낸다."""
+        game = NoLimitTexasHoldem(AUTOMATIONS, False, {1: 800} if ante else 0, (400, 800), 800, divmod=chip_divmod)
+        return game([80000] * 9, 9)
+
+    def test_opens_smaller_with_ante(self):
+        # UTG(2번) TAG가 AA로 오픈: 앤티가 없으면 2.5BB(2,000), BB 앤티가 있으면 2.2BB(1,760이 칩 단위로 1,800)
+        for ante, size in ((False, 2000), (True, 1800)):
+            state = self.ante_game(ante)
+            for i in range(9):
+                state.deal_hole("AhAs" if i == 2 else ["2c2d", "3c3d", "", "5c5d", "6c6d", "7c7d", "8c8d", "9c9d", "TcTd"][i])
+            StyleBot(TAG, random.Random(0)).act(state)
+            self.assertEqual(state.operations[-1].amount, size)
+
+    def test_bb_defends_utg_open_with_ante(self):
+        # BB 앤티 경기에서 UTG가 2.2BB(1,800)로 오픈하고 모두 접으면 TAG의 BB는 레인지의 40% 안팎을 지킨다
+        from bots.blind_equity import DECK, combos_of
+        from bots.ranges import HANDS, combos
+        kept = 0
+        for hand in HANDS:
+            combo = combos_of(hand)[0]
+            rest = iter(c for c in DECK if c not in combo)
+            state = self.ante_game(True)
+            for i in range(9):
+                state.deal_hole("".join(combo) if i == 1 else next(rest) + next(rest))
+            while state.actor_index != 1:
+                state.complete_bet_or_raise_to(1800) if state.actor_index == 2 else state.fold()
+            before = len(state.operations)
+            StyleBot(TAG, random.Random(0)).act(state)
+            kept += combos(hand) * (type(state.operations[before]).__name__ != "Folding")
+        self.assertGreaterEqual(kept / 1326, 0.37)
+
     def sb_action(self, style, hand, stack=20000):
         """9인 100/200(앤티 없음)에서 앞이 모두 폴드한 뒤 SB(0번)의 행동."""
         game = NoLimitTexasHoldem(AUTOMATIONS, False, 0, (100, 200), 200, divmod=chip_divmod)

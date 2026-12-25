@@ -32,12 +32,14 @@ SQUEEZE_PER_CALLER = 0.85  # 스퀴즈할 때 콜러가 한 명 늘 때마다 �
 # 실현율을 곱한 값이 콜 가격(콜 금액 ÷ 콜한 뒤 팟)보다 크면 콜한다. 그래서 민레이즈·BB 앤티·동전 블라인드·앞의 콜러가
 # 저절로 반영된다. 실현율은 포지션 없이 칠 때의 대략값이다: 핸드 종류(페어·수딧 > 오프수트 A·K·브로드웨이·커넥터 >
 # 나머지 오프수트)에 에쿼티 비례(에쿼티 ÷ 50%)를 곱한다. 약한 핸드일수록 플랍 이후 끝까지 가기 어렵기 때문이다.
-# 값은 2BB 오픈·BB 앤티에서 TAG의 BB 방어가 대략 UTG 오픈 40%, CO 65%, BTN 75%가 되게 맞췄다.
+# 값은 앤티 경기의 봇 오픈(2.2BB, ANTE_OPEN_BB)에서 TAG의 BB 방어가 대략 UTG 오픈 41%, CO 72%, BTN 81%가 되게 맞췄다
+# (같은 앤티에서 UTG 2BB 오픈에는 51%, 2.5BB 오픈에는 30%. 앤티 없는 헤즈업 버튼 2BB 오픈에는 70%, 2.5BB에는 60%).
+# 예전 값 (0.9, 0.8, 0.7)은 2BB 오픈에 맞춘 것이라 2.5BB 앤티 오픈에 UTG 22%만 지켜 앞 포지션 오픈에 과폴드했다.
 # SB는 BB가 뒤에 남아 있어 더 깎고, 콜러가 있으면 한 명마다 더 깎는다. 성향은 요구 기준만 바꾼다:
 # 콜 배율이 낮을수록 더 높은 실현 에쿼티를 요구하되(타이트한 성향도 BLIND_CALL_FLOOR보다는 덜 좁히지 않는다),
 # 버블에서 사리는 성향은 버블 배율만큼 더 요구한다. 성향의 기존 콜 레인지(습관 포함)는 그대로 더한다.
 BLIND_EQUITY = json.loads(Path(__file__).with_name("blind_equity.json").read_text())
-BLIND_REALIZE = (0.9, 0.8, 0.7)
+BLIND_REALIZE = (1.05, 0.95, 0.85)
 BLIND_SB_REALIZE = 0.85
 BLIND_CALLER_REALIZE = 0.9
 BLIND_CALL_FLOOR = 0.7
@@ -519,6 +521,13 @@ def effective_stack(state: State, player: int) -> int:
     raised = [i for i in others if state.bets[i] >= level] if level else []
     return min(total(player), max(total(i) for i in raised or others))
 
+ANTE_OPEN_BB = 2.2  # 앤티가 있으면 오픈(아이솔레이션 포함)을 이 BB보다 크게 하지 않는다. MTT 레귤러는 앤티가 생기면 오픈을 줄인다(가정값)
+
+
+def open_size(state: State, depth: str) -> float:
+    """오픈 크기(BB): 유효스택 구간의 open_bb, 앤티가 있으면 ANTE_OPEN_BB 이하."""
+    size = DEPTHS[depth]["open_bb"]
+    return min(size, ANTE_OPEN_BB) if any(state.antes) else size
 
 def stack_depth(style: Style, effective_bb: float) -> str:
     """유효스택(BB)이 속한 구간 이름: 'deep', 'mid', 'short', 'push'."""
@@ -944,16 +953,16 @@ class StyleBot:
                 raise_by(stack)
         elif raises == 0:
             if hand in self._range("limpers.raise") and (limpers or pos == "BB"):
-                raise_by((DEPTHS[self._depth]["open_bb"] + limpers) * bb)  # 아이솔레이션
+                raise_by((open_size(state, self._depth) + limpers) * bb)  # 아이솔레이션
             elif not limpers and pos != "BB" and (hand in self._range("open", pos) or (
                     self._steal_wide(state, player) and hand in scale(self._range("open", pos), 1 + STEAL_WIDEN * s.savvy))):
-                raise_by(DEPTHS[self._depth]["open_bb"] * bb)
+                raise_by(open_size(state, self._depth) * bb)
             elif steal and hand in style_range(replace(s, open_scale=max(s.open_scale, BLIND_CALL_FLOOR)), "limp.sb", "",
                                                self.on_bubble, self._depth):
                 state.check_or_call()  # 컴플리트: 이미 반을 냈으니 타이트한 성향도 BLIND_CALL_FLOOR보다 덜 좁히지 않는다
             elif hand in self._range("limp.call"):
                 if pos != "BB" and self._chance(s.loose_raise):
-                    raise_by((DEPTHS[self._depth]["open_bb"] + limpers) * bb)
+                    raise_by((open_size(state, self._depth) + limpers) * bb)
                 else:
                     state.check_or_call()
             else:
